@@ -648,6 +648,27 @@ test_passed_gate_deferrals() {
   out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
   { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "references GATE-ACCEPT whose readout says PASSED"; } \
     || { fail "passed-gate: an OPEN row naming a PASSED GATE-ACCEPT was flagged (exit=$rc)"; ok=0; }
+  # the gate id is matched as a whole token: a PASSED GATE-G4 / GATE-G28 / GATE-G1 is not named by a row that
+  # names GATE-G43, GATE-G40, GATE-G28j or GATE-G10 (D- and DF- rows alike) …
+  W="$(tmp)/repo"; cp -R "$HERE/v2-clean" "$W"; mkdir -p "$W/docs/build/readouts"
+  for gg in GATE-G4 GATE-G28 GATE-G1; do sed -e 's/^Status: PENDING/Status: PASSED/' "$HERE/../templates/READOUT.md" > "$W/docs/build/readouts/$gg.md"; done
+  printf '| D-T2-9 | gated by GATE-G43 | pending | GATE-G43 | readout | none | OPEN |\n| D-T2-8 | see GATE-G28j | pending | GATE-G28j | readout | none | OPEN |\n| DF-T2-7 (V) | gated by GATE-G40 and GATE-G10 | pending | GATE-G10 | readout | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
+  out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
+  { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "whose readout says PASSED"; } \
+    || { fail "passed-gate: a row naming GATE-G43/G28j/G40/G10 was matched to PASSED GATE-G4/G28/G1 (exit=$rc)"; printf '%s\n' "$out" | grep -F 'readout says PASSED' | head -4; ok=0; }
+  # … while the exact id still matches, at the end of a sentence or in a list (`GATE-G4.`, `GATE-G28,`)
+  printf '| D-T3-1 | closes at GATE-G4. | pending | the gate | readout | none | OPEN |\n| DF-T3-2 (V) | GATE-G28, then ship | pending | x | readout | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
+  out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "references GATE-G4 whose readout says PASSED" && printf '%s' "$out" | grep -qF "references GATE-G28 whose readout says PASSED" \
+    && ! printf '%s' "$out" | grep -qF "references GATE-G1 whose"; } \
+    || { fail "passed-gate: an exact GATE-G4. / GATE-G28, mention was not matched, or GATE-G1 was (exit=$rc)"; ok=0; }
+  # a DONE row whose status cell holds an escaped `\|` is DONE, not split into an OPEN-led fragment (BM-INDEX-01)
+  W="$(tmp)/repo"; cp -R "$HERE/v2-clean" "$W"; mkdir -p "$W/docs/build/readouts"
+  sed -e 's/^Status: PENDING/Status: PASSED/' "$HERE/../templates/READOUT.md" > "$W/docs/build/readouts/GATE-G4.md"
+  printf '| D-T4-1 | gated by GATE-G4 | x | y | z | w | DONE 2026-09-30 — see `a\\|b` (was: OPEN) |\n| DF-T4-2 (V) | gated by GATE-G4 | x | y | z | w | DONE 2026-09-30 — `p\\|q` (was: OPEN) |\n' >> "$W/docs/tickets/DEFERRALS.md"
+  out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
+  { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "whose readout says PASSED"; } \
+    || { fail "passed-gate: a DONE row with an escaped pipe in its status cell read as OPEN (exit=$rc)"; ok=0; }
   [ "$ok" = 1 ] && say "PASS passed-gate-deferrals"
 }
 

@@ -633,7 +633,16 @@ if [ -f "$DEF" ]; then
           # Positional status only — a DONE-led row whose dated tail mentions "OPEN" or the
           # gate id is discharged history, not an open row scoped to the passed gate
           # (HYGIENE.1 alignment).
-          if cut -f2- "$DEF_ROWS" | grep -F "$g" | awk -F'|' '
+          # The gate id as a whole token: GATE-G4 is not named by GATE-G43 / GATE-G40, GATE-G28 not by
+          # GATE-G28j, GATE-G1 not by GATE-G10 — no letter, digit, `_` or `-` either side; a trailing `.` is
+          # sentence punctuation unless an id character follows it (GATE-ACCEPT.R7).
+          if cut -f2- "$DEF_ROWS" | LC_ALL=C awk -v g="$g" '{ s = $0; L = length(g); o = 0
+              while ((i = index(substr(s, o + 1), g)) > 0) { p = o + i; b = (p > 1) ? substr(s, p - 1, 1) : ""
+                a = substr(s, p + L, 1); a2 = substr(s, p + L + 1, 1)
+                if (b !~ /[A-Za-z0-9_-]/ && a !~ /[A-Za-z0-9_-]/ && !(a == "." && a2 ~ /[A-Za-z0-9]/)) { print; next }
+                o = p }
+            }' | awk -F'|' '
+            { gsub(/\\\|/, "\001") }   # \|-escaped pipes are cell content (BM-INDEX-01), as in §5 and rule 5
             { last = ""; for (i = NF; i >= 1; i--) { c = $i; gsub(/[[:space:]]/, "", c); if (c != "") { last = $i; break } }
               s = toupper(last); gsub(/[^A-Z-]+/, " ", s); n = split(s, T, " ")
               for (i = 1; i <= n; i++) if (T[i] ~ /^(OPEN|PARTIAL|DONE|WONTFIX|ACCEPTED-SKELETON)$/) { if (T[i] == "OPEN") print "hit"; break } }' | grep -q .; then
