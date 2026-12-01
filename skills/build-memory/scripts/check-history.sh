@@ -63,6 +63,13 @@
 # Bash 3.2+ and git; awk does the date arithmetic (no GNU date). No associative arrays in bash.
 
 set -o pipefail
+# No pathname expansion anywhere in this script: history.policy globs (`append-only docs/program/*/plan.md`)
+# travel in unquoted word lists ($POL_AO, $POL_PATHS, $ARCHIVE_DIRS) and are matched by `case` or handed to
+# git as pathspecs. Expanded against the caller's cwd, a glob became whatever files sat there — so a record
+# went unprotected when the cwd held a decoy match, or when the repo root still held a sibling of a deleted
+# record. `case` patterns are unaffected by -f; this script never globs files. (This script runs as its own
+# process — check-build-memory.sh execs it — so the option does not leak to a caller.)
+set -f
 
 REPO="" ; MODE="" ; ARG="" ; JSON="" ; NOW_ARG="" ; NO_HOOK=0 ; MEMROOT=""
 usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; }
