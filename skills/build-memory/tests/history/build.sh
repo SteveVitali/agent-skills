@@ -223,6 +223,25 @@ add_p_table() { printf '\n| id | item | why deferred | unblocked by | how to ver
 new_case; add_p_table; commit_at "$W" 2026-09-28T03:00:00Z "owe"; expect 0 "unscheduled P row added without the guards marker (warning)" "~ deferrals [rule-5]"
 new_case; add_p_table; printf '<!-- build-memory-guards: 1 -->\n' >> "$W/docs/build/README.md"
 commit_at "$W" 2026-09-28T03:00:00Z "owe"; expect 1 "unscheduled P row added under the guards marker" "[rule-5]"
+# Any id prefix is a deferral row, not only `D-`: HarnessHarness writes `| DF-R8.10-4 (V) | … |` (a kind tag in
+# the id cell). Before, such a row fell to the header/rules branch, so a legitimate flip read as a rewrite.
+DF_OPEN='| DF-T1-2 (V) | live probe | budget gated | GATE-G1 | rerun | fixture | OPEN — minted 2026-09-27 |'
+df_base() { printf '%s\n' "$DF_OPEN" >> "$W/docs/tickets/DEFERRALS.md"; commit_at "$W" 2026-09-27T12:30:00Z "mint DF row"; B0="$(git -C "$W" rev-parse HEAD)"; }
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| OPEN — minted 2026-09-27 \|$/, "| DONE 2026-09-28 (rerun green, PR #4) — was: OPEN — minted 2026-09-27 |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "flip"; expect 0 "DF- deferral flipped: new status first, dated, old text kept"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| OPEN — minted 2026-09-27 \|$/, "| OPEN — minted 2026-09-27; re-confirmed 2026-09-28: still gated |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "annotate"; expect 0 "DF- deferral annotated (status kept)"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| live probe \|/, "| live check |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "rewrite"; expect 1 "DF- deferral cell rewritten in place" "[rewritten]" "DF-T1-2 (V)"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| OPEN — minted 2026-09-27 \|$/, "| DONE (rerun green) — was: OPEN — minted 2026-09-27 |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "flip"; expect 1 "DF- deferral status flipped without a date" "[status-date]" "DF-T1-2 (V)"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| OPEN — minted 2026-09-27 \|$/, "| DONE 2026-09-20 (rerun green) — was: OPEN — minted 2026-09-27 |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "flip"; expect 1 "DF- deferral flip back-dated 8 days" "[R2]"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '!/^\| DF-T1-2 /'
+commit_at "$W" 2026-09-28T03:00:00Z "drop"; expect 1 "DF- deferral row deleted" "[removed]" "DF-T1-2 (V)"
+new_case; printf '\n| id | item | why deferred | unblocked by | how to verify | proxy now | kind | status |\n|---|---|---|---|---|---|---|---|\n| DF-T2-9 | sign the contract | operator only | the operator | readout | none | P | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
+printf '<!-- build-memory-guards: 1 -->\n' >> "$W/docs/build/README.md"
+commit_at "$W" 2026-09-28T03:00:00Z "owe"; expect 1 "unscheduled DF- P row added under the guards marker" "[rule-5]" "DF-T2-9"
 
 # ── BUILD_INDEX added rows ──────────────────────────────────────────────────
 new_case; printf '| 02 | T2 | ticket | demo/t2 | PR pending | demo/t1 | 2026-09-28 | — | — | n-a | runs/T2.md |\n' >> "$W/docs/build/BUILD_INDEX.md"
