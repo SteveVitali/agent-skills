@@ -399,15 +399,15 @@ while IFS="$(printf '\t')" read -r st path; do
         /^[[:space:]]*updatedAt:/ { s = $0; sub(/^[[:space:]]*updatedAt:[[:space:]]*/, "", s); if (match(s, /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]([T ][0-9][0-9]:[0-9][0-9](:[0-9][0-9])?(Z|[+-][0-9][0-9]:?[0-9][0-9])?)?/)) print p "\t" NR "\tact\t" substr(s, RSTART, RLENGTH) "\t" $0 }' "$W/head" >> "$W/dates"
       ;;
     deferrals)
-      at_head "$path" > "$W/head"
+      at_head "$path" > "$W/head"; at_base "$path" > "$W/base"
       # row-annotate: a deferral row only grows; a change of its status token appends a dated note.
-      # A deferral row is a table row whose first cell starts with an id token — `D-<TICKET>-<n>` (layout.md)
-      # or another prefix (`DF-R8.10-4 (V)`: the whole first cell, kind tag included, is the row's key on
-      # both sides). The `| id |` header and the `|---|` separator do not match; neither does prose.
-      DEF_ROW_ERE='^\|[[:space:]]*(D-|[A-Z][A-Z0-9]*-[A-Za-z0-9])'   # a superset of the old `D-`; inlined in the added-rows awk below
+      # A deferral row is what bm_deferral_rows (bm-paths.sh) says, judged by line number in the base file
+      # (removed lines) and the head file (added lines): `D-<TICKET>-<n>`, or another uppercase prefix in a
+      # table headed `| id |` (`DF-R8.10-4 (V)`: the whole first cell, kind tag included, keys the row).
+      bm_deferral_rows "$W/base" | cut -f1 > "$W/defrows.base"; bm_deferral_rows "$W/head" | cut -f1 > "$W/defrows.head"
       awk -F'\t' '$1 == "A" {print $2 "\t" $4}' "$R" > "$W/arows"
       awk -F'\t' '$1 == "R" {print $2 "\t" $3}' "$R" | while IFS="$(printf '\t')" read -r ln txt; do
-        if printf '%s' "$txt" | grep -qE "$DEF_ROW_ERE"; then
+        if grep -qxF -- "$ln" "$W/defrows.base"; then
           id="$(printf '%s' "$txt" | sed -E 's/^\|[[:space:]]*//; s/[[:space:]]*\|.*$//')"
           new="$(awk -F'\t' -v id="$id" '{ r = $2; sub(/^\|[[:space:]]*/, "", r); sub(/[[:space:]]*\|.*$/, "", r); if (r == id) { print $2; exit } }' "$W/arows")"
           if [ -z "$new" ]; then add V row-annotate "$path" "$ln" "" removed "DEFERRALS row $id was removed — never delete a row (BM-DEFER-01)"; continue; fi
@@ -442,11 +442,12 @@ while IFS="$(printf '\t')" read -r st path; do
         fi
       done
       # rows ADDED (new ids): status dates; under the guards marker an owed P row must be scheduled (rule 5)
-      LC_ALL=C awk -F'|' -v af="$W/arows" -v chg="$W/def.changed" -v p="$path" '
+      LC_ALL=C awk -F'|' -v af="$W/arows" -v chg="$W/def.changed" -v rf="$W/defrows.head" -v p="$path" '
         function trim(x) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", x); return x }
-        BEGIN { while ((getline l < af) > 0) { split(l, x, "\t"); A[x[1]] = 1 } while ((getline l < chg) > 0) C[l] = 1 }
+        BEGIN { while ((getline l < af) > 0) { split(l, x, "\t"); A[x[1]] = 1 } while ((getline l < chg) > 0) C[l] = 1
+                while ((getline l < rf) > 0) DR[l] = 1 }
         /^\|[[:space:]]*id[[:space:]]*\|/ { kc = uc = 0; for (i = 1; i <= NF; i++) { c = tolower(trim($i)); if (c == "kind") kc = i; if (c == "unblocked by") uc = i } next }
-        !(NR in A) || !/^\|[[:space:]]*(D-|[A-Z][A-Z0-9]*-[A-Za-z0-9])/ { next }   # DEF_ROW_ERE
+        !(NR in A) || !(NR in DR) { next }
         { id = trim($2); if (id in C) next
           s = $0; while (match(s, /(OPEN|PARTIAL|DONE|WONTFIX|ACCEPTED-SKELETON|DEFERRED-AGAIN)[^0-9|]*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) { print "D\t" p "\t" NR "\tact\t" substr(s, RSTART + RLENGTH - 10, 10) "\t" $0; s = substr(s, RSTART + RLENGTH) }
           if (kc) { k = $kc; gsub(/[[:space:]*`_]/, "", k)

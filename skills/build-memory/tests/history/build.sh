@@ -242,6 +242,16 @@ commit_at "$W" 2026-09-28T03:00:00Z "drop"; expect 1 "DF- deferral row deleted" 
 new_case; printf '\n| id | item | why deferred | unblocked by | how to verify | proxy now | kind | status |\n|---|---|---|---|---|---|---|---|\n| DF-T2-9 | sign the contract | operator only | the operator | readout | none | P | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
 printf '<!-- build-memory-guards: 1 -->\n' >> "$W/docs/build/README.md"
 commit_at "$W" 2026-09-28T03:00:00Z "owe"; expect 1 "unscheduled DF- P row added under the guards marker" "[rule-5]" "DF-T2-9"
+# a DF- row after a blank line and a stray prose line is still under the `| id |` header: its dated flip passes
+new_case; printf '  a stray continuation line\n\n%s\n' "$DF_OPEN" >> "$W/docs/tickets/DEFERRALS.md"; commit_at "$W" 2026-09-27T12:30:00Z "mint"; B0="$(git -C "$W" rev-parse HEAD)"
+edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| OPEN — minted 2026-09-27 \|$/, "| DONE 2026-09-28 (rerun green, PR #4) — was: OPEN — minted 2026-09-27 |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "flip"; expect 0 "DF- row after a blank line: dated flip passes"
+# Only a table headed `| id |` admits a non-`D-` prefix: a `| BL-12 |` row in another table stays append-only
+# (a grown cell there is a rewrite, not a row annotation).
+new_case; printf '\n| backlog | note |\n|---|---|\n| BL-12 | cross-reference |\n' >> "$W/docs/tickets/DEFERRALS.md"
+commit_at "$W" 2026-09-27T12:30:00Z "xref"; B0="$(git -C "$W" rev-parse HEAD)"
+edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| cross-reference \|$/, "| cross-reference; now DONE 2026-09-28 |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "grow"; expect 1 "a BL- row outside an | id | table is not a deferral row" "[append-only]" "DEFERRALS line"
 
 # ── BUILD_INDEX added rows ──────────────────────────────────────────────────
 new_case; printf '| 02 | T2 | ticket | demo/t2 | PR pending | demo/t1 | 2026-09-28 | — | — | n-a | runs/T2.md |\n' >> "$W/docs/build/BUILD_INDEX.md"

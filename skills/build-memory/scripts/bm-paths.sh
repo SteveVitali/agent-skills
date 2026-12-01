@@ -18,6 +18,8 @@
 #   docs/tickets, docs/adr in the standard layout). Every repo-relative label the validator prints is
 #   relative to BM_PROJECT, the "project dir" (the git toplevel in a single-repo layout).
 #
+# Also: bm_deferral_rows — the DEFERRALS row grammar shared by both validators (end of file).
+#
 # Compatible with bash 3.2+. Defines functions and BM_* variables only; never writes.
 
 # bm_canon PATH → an absolute path: the longest existing prefix made physical (pwd -P), the rest appended.
@@ -127,4 +129,22 @@ bm_nested_roots() {
       [ "$f" = "docs/build/README.md" ] && continue
       grep -qF '<!-- build-memory: v2 -->' "$top/$f" 2>/dev/null && printf '%s\n' "${f%/README.md}"
     done
+}
+
+# bm_deferral_rows FILE → `NR<TAB>line` for each DEFERRALS row (BM-DEFER-01), the one row grammar both
+# validators use (check-build-memory.sh tree mode, check-history.sh history mode):
+#   - a table row whose first cell starts with `D-` (the documented default), wherever it sits; or
+#   - a row under a table header whose first cell is `id`, whose own first cell starts with an uppercase
+#     id token `[A-Z][A-Z0-9]*-[A-Za-z0-9]` (`DF-R8.10-4 (V)`: another prefix, a kind tag after the id).
+# A header is the `|` line directly above a `|---|` separator; it sets the kind of every row after it
+# until the next header — a blank line or a stray prose line inside a long hand-kept table does not end
+# it. So a `| BL-12 |` row under a `| backlog | … |` header is not a deferral row. Headers and separators
+# are never rows. Escaped `\|` pipes are not separators for the first cell.
+bm_deferral_rows() {
+  LC_ALL=C awk '
+    function cell1(l,   f) { f = l; gsub(/\\\|/, "\001", f); sub(/^\|[[:space:]]*/, "", f); sub(/[[:space:]]*\|.*$/, "", f); return f }
+    FNR == NR { if (/^\|[[:space:]]*:?-+/ && FNR > 1) H[FNR - 1] = 1; next }
+    FNR in H { idt = (tolower(cell1($0)) == "id"); next }
+    /^\|[[:space:]]*:?-+/ { next }
+    /^\|[[:space:]]*D-/ || (idt && cell1($0) ~ /^[A-Z][A-Z0-9]*-[A-Za-z0-9]/) { print FNR "\t" $0 }' "$1" "$1" 2>/dev/null
 }

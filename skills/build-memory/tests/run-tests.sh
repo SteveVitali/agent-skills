@@ -651,6 +651,33 @@ test_passed_gate_deferrals() {
   [ "$ok" = 1 ] && say "PASS passed-gate-deferrals"
 }
 
+# ── DEFERRALS ids with any uppercase prefix (bm_deferral_rows): tree mode judges `DF-R8.10-4 (V)` rows as it
+# judges `D-` rows — ids unique, a canonical status, rule 5, no OPEN row on a PASSED gate, no future date. Only
+# a table headed `| id |` admits a non-`D-` prefix, so a stray `| BL-12 |` cross-reference row is not a deferral.
+test_deferral_ids() {
+  local ok=1 W out rc D
+  dfx() { W="$(tmp)/repo"; cp -R "$HERE/v2-clean" "$W"; D="$W/docs/tickets/DEFERRALS.md"; }
+  chk() { out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" --now 2026-10-01T00:00:00Z 2>&1)"; rc=$?; }
+  dfx; printf '| DF-T1-2 (V) | a | b | c | d | e | OPEN |\n| DF-T1-2 (V) | a2 | b | c | d | e | OPEN |\n' >> "$D"; chk
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "duplicate DEFERRALS id 'DF-T1-2 (V)'"; } || { fail "deferral-ids: duplicate DF- id not a violation (exit=$rc)"; ok=0; }
+  dfx; printf '| DF-T1-3 (F) | a | b | c | d | e | MAYBE |\n' >> "$D"; chk
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "DEFERRALS row DF-T1-3 (F) has an invalid (orphan) status 'MAYBE'"; } || { fail "deferral-ids: DF- orphan status not a violation (exit=$rc)"; ok=0; }
+  dfx; printf '\n| id | item | why deferred | unblocked by | how to verify | proxy now | kind | status |\n|---|---|---|---|---|---|---|---|\n| DF-T2-9 | sign | operator only | the operator | readout | none | P | OPEN |\n' >> "$D"; chk
+  printf '%s' "$out" | grep -qF "DEFERRALS row DF-T2-9 (kind P, still owed) has no owner:/trigger:" || { fail "deferral-ids: unscheduled DF- P row not warned (exit=$rc)"; ok=0; }
+  dfx; mkdir -p "$W/docs/build/readouts"; sed -e 's/^Status: PENDING/Status: PASSED/' "$HERE/../templates/READOUT.md" > "$W/docs/build/readouts/GATE-G1.md"
+  printf '| DF-T2-8 (V) | gated by GATE-G1 | pending | GATE-G1 | readout | none | OPEN |\n' >> "$D"; chk
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "an OPEN DEFERRALS row references GATE-G1 whose readout says PASSED"; } || { fail "deferral-ids: OPEN DF- row on a PASSED gate not a violation (exit=$rc)"; ok=0; }
+  dfx; printf '| DF-T2-7 (V) | a | b | c | d | e | DONE 2026-12-24 (rerun) — was: OPEN |\n' >> "$D"; chk
+  printf '%s' "$out" | grep -qF "DEFERRALS.md: 1 status date(s) later than the clock 2026-10-01" || { fail "deferral-ids: future DF- status date not warned (exit=$rc)"; ok=0; }
+  # a hand-kept table split by a blank line or a stray prose line stays one table (its header governs)
+  dfx; printf '  a stray continuation line\n\n| DF-T3-1 (V) | a | b | c | d | e | MAYBE |\n' >> "$D"; chk
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "DEFERRALS row DF-T3-1 (V) has an invalid (orphan) status"; } || { fail "deferral-ids: a DF- row after a blank line was not judged (exit=$rc)"; ok=0; }
+  # guards: a well-formed DF- row is clean; a non-deferral `| BL-12 |` row outside an `| id |` table is not judged
+  dfx; printf '| DF-T2-6 (V) | a | b | c | d | e | DONE 2026-09-30 (rerun) — was: OPEN |\n\n| backlog | note |\n|---|---|\n| BL-12 | cross-reference, no status |\n' >> "$D"; chk
+  [ "$rc" -eq 0 ] || { fail "deferral-ids: a clean DF- row or a stray BL- row outside an id table failed (exit=$rc)"; printf '%s\n' "$out" | grep -E '^    [-~]' | head -5; ok=0; }
+  [ "$ok" = 1 ] && say "PASS deferral-ids"
+}
+
 # ── monorepo layout (0.5.4, BM-ROOT-03): build memory in a subproject, selected by BUILD_MEMORY_ROOT ──
 # tests/v2-monorepo = a monorepo root (its own docs/, no build memory) + sub/proj/docs/{build,tickets,adr}
 # (v2-clean with toplevel-relative manifest/memoryRoot values). Every assertion here failed against 0.5.3.
@@ -1002,6 +1029,7 @@ test_planning
 test_history
 test_reqcov
 test_passed_gate_deferrals
+test_deferral_ids
 test_positional_status
 test_monorepo
 test_trace
