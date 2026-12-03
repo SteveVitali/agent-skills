@@ -191,7 +191,7 @@ returnPass
 manifest
 canonicalSpec
 memoryRoot
-dispatchTarget
+dispatchTarget   # <tier> · worker=<harness>/<model-id>/<effort> · window=<tokens> · <confirmed|assumed>
 buildWorktree
 buildBranchBase
 pinnedBaseSha
@@ -266,8 +266,9 @@ validator warns on legacy rows outside a banner and history mode fails a new one
 BM-CLOCK-01, BM-CI-01, BM-STATUS-01, BM-GATE-05…09, BM-PROD-01, BM-TEST-01, BM-HARNESS-01,
 plus the project's own OPERATING MODE rules); `## Out of scope`;
 `## Requirement-ID → ticket index`; `## Spec amendments applied` (append-only: `date -u +%F`,
-section, before/after or pointer, approver, ADR); `## Decomposition decisions` (incl. the
-Phase-4 adversarial review record); `## Plan extensions` (append-only: inserts, splits, rounds).
+section, before/after or pointer, approver, ADR); `## Decomposition decisions` (the
+worker the tickets were sized for, confirmed or assumed, and the Phase-4 adversarial review
+record); `## Plan extensions` (append-only: inserts, splits, rounds).
 
 - The manifest is complete on its own: a human with a terminal can drive the chain from it
   without the ledger (BM-MANIFEST-02).

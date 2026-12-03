@@ -35,7 +35,7 @@ returnPass:      (none)             # comma-separated ticket ids only
 manifest:        docs/tickets/00_MANIFEST.md
 canonicalSpec:   <path to the spec>
 memoryRoot:      docs/build
-dispatchTarget:  <subagent|headless|manual>
+dispatchTarget:  <headless|subagent|manual> · worker=<harness>/<model-id>/<effort> · window=<tokens> · <confirmed|assumed>
 buildWorktree:   (set at SETUP)
 buildBranchBase: (set at SETUP)
 pinnedBaseSha:   (set at SETUP)

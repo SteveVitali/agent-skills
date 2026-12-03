@@ -73,7 +73,7 @@ drives this from `docs/build/LEDGER.md`; a human can drive it by hand from this 
 <append-only: date -u +%F · section · before/after or pointer · approver · ADR>
 
 ## Decomposition decisions
-<the split rationale, incl. the Phase-4 adversarial review record; the tail choice (tail=full names which REC rows read live state and why); any operator pre-authorization quoted verbatim>
+<the worker the tickets were sized for — `<tier> · worker=<harness>/<model-id>/<effort> · window=<tokens>`, the size target it implies, any per-ticket effort overrides by id, and "confirmed by the operator" with their answer verbatim or "assumed: non-interactive run"; the split rationale, incl. the Phase-4 adversarial review record; the tail choice (tail=full names which REC rows read live state and why); any operator pre-authorization quoted verbatim>
 
 ## Plan extensions
 <append-only: inserts (16a_…), splits (<ID>a/<ID>b, original marked superseded-by-split), rounds>

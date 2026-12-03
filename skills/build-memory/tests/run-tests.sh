@@ -531,6 +531,12 @@ test_templates() {
   for kw in "Never pre-answer a gate" "HUMAN rows are scheduled like tickets" "round banner" "## Operating rules"; do
     grep -qF "$kw" "$DS" || { fail "decompose-spec: lacks '$kw'"; ok=0; }
   done
+  # the worker baseline: decompose-spec asks before partitioning, and the ledger seed records the worker
+  for kw in "claude-code/claude-opus-5-5[1m]/high" "Confirm the worker before partitioning" "<confirmed|assumed>"; do
+    grep -qF "$kw" "$DS" || { fail "decompose-spec: lacks '$kw'"; ok=0; }
+  done
+  grep -qE '^dispatchTarget:.*worker=<harness>/<model-id>/<effort> · window=<tokens> · <confirmed\|assumed>' "$T/LEDGER.md" \
+    || { fail "templates: LEDGER.md dispatchTarget does not record the worker"; ok=0; }
   # forward-referenced rule ids cited by the templates resolve in layout.md
   for id in BM-CLOCK-01 BM-CI-01 BM-STATUS-01 BM-VERDICT-01 BM-PROD-01 BM-TEST-01 BM-HARNESS-01 BM-ORIENT-01 BM-LEDGER-08 BM-TAIL-04 BM-COMPAT-06; do
     grep -qF "$id" "$LAY" || { fail "layout: rule id $id is cited but not defined"; ok=0; }

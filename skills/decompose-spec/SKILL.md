@@ -11,10 +11,13 @@ inputs:
     description: "Short kebab slug for this build (e.g. 'billing-rework'). Drives the ledger filename and, later, the branch prefix. Derived from the spec title if omitted."
   - name: dispatch_target
     required: false
-    description: "How each ticket will later be executed, which sets the ticket-size CEILING: 'subagent' = a single, non-compacting context window (HARD ceiling — size conservatively); 'headless' = a fresh top-level session that can auto-compact (soft ceiling); 'manual' = a human-driven fresh session (soft). Default 'subagent' — the conservative sizing that is safe on every path."
+    description: "How each ticket will later be executed: 'headless' (default) = a fresh top-level session per ticket (drive-build.sh), which auto-compacts (soft ceiling); 'subagent' = an isolated sub-context per ticket, soft where the harness's sub-agents auto-compact (Claude Code's do) and a HARD one-window ceiling where they can't; 'manual' = a human-driven fresh session (soft). With `worker`, sets the ticket-size ceiling."
+  - name: worker
+    required: false
+    description: "The ticket worker the sizing assumes, as <harness>/<model-id>/<effort>[/<context window>]. Default (the baseline): 'claude-code/claude-opus-5-5[1m]/high' — Claude Code, Opus 5.5 with the 1M-token context window, high effort. When it is not given, Phase 0 asks the operator first (recommending the baseline); a non-interactive run uses the baseline and records it as assumed. An explicit value skips the question."
   - name: granularity
     required: false
-    description: "A nudge on the factor/over-factor tradeoff: 'coarse' (fewer, larger tickets), 'balanced' (default), 'fine' (smaller tickets). Only shifts where inside the safe band the partition lands; it never overrides the hard ceiling or the shared-decision rule."
+    description: "A nudge on the factor/over-factor tradeoff: 'coarse' (fewer, larger tickets), 'balanced' (default), 'fine' (smaller tickets). Only shifts where inside the safe band the partition lands; it never overrides the size ceiling or the shared-decision rule."
   - name: mode
     required: false
     description: "'seed' (default): plan a fresh build and seed the layout. 'extend': add a re-planning round to an existing build — read the current ledger, DEFERRALS.md, research-ledger §Q and BACKLOG.csv, then append inserts/splits/rounds and (for a legacy ledger at CAPSTONE) the standard tail rows, without renaming history."
@@ -53,10 +56,19 @@ as good as its spec"). Treat this as the highest-leverage, highest-rigor step, n
 
 1. **It fits one fresh-context `implement-spec` run with rigor headroom.** The ticket's working set (its spec
    slice + the code it must read + the tests + the self-review/gap/verify passes `implement-spec` runs *inside*
-   it) stays **well under half** the worker's context window. On the `subagent` dispatch target this is a **hard
-   failure boundary** — a subagent cannot compact, so a ticket that overflows *fails*. On `headless`/`manual` it
-   is softer (the worker compacts, trading gap-analysis fidelity for survival). Size to the ceiling of the
-   declared `dispatch_target`.
+   it) stays **well under half** the context window of the recorded `worker` (Phase 0.0). For the baseline,
+   Opus 5.5 at 1M tokens, that is a working set of roughly 350K tokens or less. Whether overflow is soft or hard
+   depends on whether that worker can compact:
+   - **Soft** — `headless`, `manual`, and `subagent` on a harness whose sub-agents auto-compact. On Claude Code,
+     sub-agents auto-compact as their own context nears the auto-compact window, and nest three levels below
+     the main session by default (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; `1` turns nesting off). The worker
+     compacts, trading gap-analysis fidelity for survival; the margin exists so it rarely has to.
+   - **Hard** — `subagent` on a harness whose sub-agents can't compact: treat one window as a hard limit and
+     size conservatively, because a ticket that overflows *fails*.
+
+   On Claude Code v2.1.334 and later a native-1M model compacts on `auto` near 400K tokens (about 367K) unless
+   the worker starts with `--autocompact 1M` (or `CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000`); the ~350K target
+   keeps a baseline ticket under that line either way. A smaller worker window scales the target down with it.
 2. **It is one coherent, independently landable concern** — a single logical thing that stands alone as one
    CI-green PR, traceable to spec section(s). Soft proxies (not laws): ~one focused change, on the order of a few
    files and a few hundred lines. A large mechanical rename can be far bigger and still trivial; LOC is a proxy
@@ -84,6 +96,20 @@ cut would sever a shared implicit decision.** `granularity` only nudges where in
 
 ## Phase 0: Read the spec and the ground truth
 
+0. **Confirm the worker before partitioning.** The ceiling in rule 1 depends on who runs the tickets, so settle
+   it first. Unless both `worker` and `dispatch_target` were passed, ask the operator — with AskUserQuestion or
+   the harness's equivalent, a plain question where it has none — for the missing one: which harness, model,
+   context window and effort the ticket workers will run, and which dispatch tier. Recommend the baseline:
+   Claude Code, Opus 5.5 with the 1M context window, high effort, `headless`
+   (`claude-code/claude-opus-5-5[1m]/high`). A non-interactive run (no one to ask) uses the baseline and records
+   it as **assumed**, not confirmed. `mode=extend` reuses the worker the ledger records and asks only when there
+   is none (a ledger written before this field) or the operator says the worker changed. Record the result in
+   both places the plan keeps its parameters (Phase 5): the ledger's
+   `dispatchTarget: <tier> · worker=<harness>/<model-id>/<effort> · window=<tokens> · <confirmed|assumed>`
+   (the baseline: `headless · worker=claude-code/claude-opus-5-5[1m]/high · window=1M · confirmed`), and a
+   `## Decomposition decisions` line in the manifest with the same values, the size target it implies, and the
+   operator's answer verbatim (or "assumed: non-interactive run"). Any per-ticket effort override the operator
+   names (e.g. `xhigh` for the hardest tickets) goes on that line too, by ticket id.
 1. **Read the spec in full** (and any companion docs it references). Extract four structured lists — you will
    partition against these and hand them to the ledger:
    - **Requirements** — every "shall / add / wire / implement" item, by section.
@@ -168,7 +194,8 @@ Rules for filling it:
 - **Classify acceptance per ticket.** Is "done" **deterministic** (a unit/integration test, a byte-identity or
   behavioral check) or **empirical/agentic** (a repeat-scored metric on a benchmark set)? Agentic tickets need a
   benchmark fixture defined at SETUP — note it.
-- **Respect the ceiling** from `dispatch_target` for every row (Phase-4 review re-checks this explicitly).
+- **Respect the ceiling** of the recorded `worker` and `dispatch_target` (rule 1) for every row (Phase-4 review
+  re-checks this explicitly).
 - **Keep shared decisions inside one ticket.** If two candidate tickets would both introduce or depend on the
   same new symbol/helper/convention, either merge them or make the *first* ticket own the decision and later
   tickets reference it — and note that dependency in the row.
@@ -222,7 +249,8 @@ arguing each judgment from what is there, not from memory of authoring it. Hunt 
 
 - **Fragmented decisions** — any two tickets that secretly share an implicit decision (a name, a helper, a
   pattern). → merge them, or record the shared decision and assign ownership to the earlier ticket.
-- **Overflow risk** — any ticket whose working set won't fit one fresh-context run at the declared ceiling.
+- **Overflow risk** — any ticket whose working set won't fit one fresh-context run at the recorded worker's
+  ceiling (rule 1).
   → split it at its next-weakest seam.
 - **Orphan seams** — any integration point that no ticket owns because a cut created it. → assign it to a ticket
   or explicitly to the CAPSTONE.
@@ -262,7 +290,8 @@ scratch tickets dir); everything below still applies, minus the commit.
 **2. Write the state-only ledger** (`docs/build/LEDGER.md`, from the template, BM-LEDGER-01/02). It holds
 **state only — the manifest is the plan.** The `CURRENT STATE` fenced block carries exactly the keyset in layout
 order (`projectStatus … round … updatedAt`); seed `projectStatus: NOT_STARTED`, `nextTicket: SETUP`,
-`manifest: docs/tickets/00_MANIFEST.md`, `canonicalSpec`, `memoryRoot`, `round: 1`, `updatedAt` from `date -u`.
+`manifest: docs/tickets/00_MANIFEST.md`, `canonicalSpec`, `memoryRoot`, `dispatchTarget` (the Phase 0.0 worker
+line), `round: 1`, `updatedAt` from `date -u`.
 Below it: empty `OPEN FINDINGS`, `RETURN PASS` tables, a `GATE DECISIONS` table holding nothing but
 `pre-authorization` rows (if the operator gave any), and, last, `## PHASE LOG — Round 1` with one seed entry
 (`ROUND1 round`: spec, ticket count, tail, "the plan is revisable at run time"). **No PHASE PLAN / SETUP /
@@ -309,8 +338,9 @@ affected tickets' Load/AC lines (executed contracts get an appended `> Amended <
 
 ## Hand off
 
-Print a concise summary: the ticket count and the one-line scope of each, the chain shape (with out-of-chain rows
-called out), any conscious tradeoffs from Phase 4, the ledger path, and the exact next step:
+Print a concise summary: the ticket count and the one-line scope of each, the worker and dispatch tier the
+tickets were sized for (confirmed or assumed), the chain shape (with out-of-chain rows called out), any conscious
+tradeoffs from Phase 4, the ledger path, and the exact next step:
 
 ```
 ▶ To build: run orchestrate-build with ledger=<path>  (it will SETUP, then drive each ticket via implement-spec).

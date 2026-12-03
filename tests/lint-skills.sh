@@ -29,6 +29,8 @@ retired '<date>' 'a bare <date> placeholder — SK-13' "$S"/build-memory/templat
 retired 'reconcile it yourself' '"reconcile it yourself" — SK-05' "$OB" "$LAY"
 retired 'bump `updatedAt`' '"bump updatedAt" with no clock — SK-25' "$S"/synthesize-spec/SKILL.md "$S"/synthesize-spec/modes/*.md
 retired '[Nn]o merging, no CI,' '"no CI" in reconcile-build (read is in scope) — SK-24' "$S"/reconcile-build/SKILL.md "$S"/reconcile-build/modes/*.md
+retired '[Aa] [`*]*sub-?agent[`*]*( worker)? (cannot|can.t) compact|non-compacting' '"a subagent cannot compact" — Claude Code sub-agents auto-compact; say which harness' \
+  "$S"/*/SKILL.md "$S"/*/README.md "$LAY"
 retired '\(forward: SK-|forward: SK-[0-9]' 'a forward reference to an applied proposal — 0.5.0 applied SK-01…SK-25' \
   "$S"/*/SKILL.md "$S"/build-memory/layout.md "$S"/build-memory/templates/*.md "$S"/build-memory/templates/tail/*.md "$S"/*/modes/*.md
 
