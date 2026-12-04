@@ -559,8 +559,10 @@ fi
 DEF="$TICKETS/DEFERRALS.md"
 if [ -f "$DEF" ]; then
   DEF_IDS="$(newtmp)"
-  # table rows whose first cell is an id like D-<TICKET>-<n>
-  grep -E '^\|[[:space:]]*D-' "$DEF" | while IFS= read -r row; do
+  # DEFERRALS rows (bm_deferral_rows, bm-paths.sh): a first cell `D-<TICKET>-<n>`, or any uppercase id
+  # prefix (`DF-R8.10-4 (V)`) in a table headed `| id | … |`. One grammar for tree and history mode.
+  DEF_ROWS="$(newtmp)"; bm_deferral_rows "$DEF" > "$DEF_ROWS"
+  cut -f2- "$DEF_ROWS" | while IFS= read -r row; do
     id="$(printf '%s' "$row" | sed -E 's/^\|[[:space:]]*//; s/[[:space:]]*\|.*$//')"
     # The status is the FIRST canonical token in token order in the last cell — positional
     # semantics, identical to check-backlog.sh's `first T[i] ~ /^(OPEN|…)$/` pick (aligned by
@@ -587,15 +589,16 @@ if [ -f "$DEF" ]; then
   # `unblocked by` (DEFERRALS rule 5). Warning in tree mode; history mode (check-history.sh) fails
   # such rows ADDED under the guards marker. Header-aware: each table's own `kind` /
   # `unblocked by` columns are located from its `| id | … |` header row.
-  LC_ALL=C awk -F'|' '
+  LC_ALL=C awk -F'|' -v rf="$DEF_ROWS" '
     function trim(x) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", x); return x }
+    BEGIN { while ((getline l < rf) > 0) { split(l, x, "\t"); DR[x[1]] = 1 } }
     /^\|[[:space:]]*id[[:space:]]*\|/ {
       kc = 0; uc = 0
       for (i = 1; i <= NF; i++) { c = tolower(trim($i)); if (c == "kind") kc = i; if (c == "unblocked by") uc = i }
       next
     }
     { gsub(/\\\|/, "") }
-    /^\|[[:space:]]*D-/ && kc {
+    (NR in DR) && kc {
       k = $kc; gsub(/[[:space:]*`_]/, "", k); if (k != "P") next
       last = ""; for (i = NF; i >= 1; i--) if (trim($i) != "") { last = $i; break }
       s = toupper(last); gsub(/[^A-Z-]+/, " ", s); n = split(s, T, " "); st = ""
@@ -630,7 +633,16 @@ if [ -f "$DEF" ]; then
           # Positional status only — a DONE-led row whose dated tail mentions "OPEN" or the
           # gate id is discharged history, not an open row scoped to the passed gate
           # (HYGIENE.1 alignment).
-          if grep -E '^\|[[:space:]]*D-' "$DEF" | grep -F "$g" | awk -F'|' '
+          # The gate id as a whole token: GATE-G4 is not named by GATE-G43 / GATE-G40, GATE-G28 not by
+          # GATE-G28j, GATE-G1 not by GATE-G10 — no letter, digit, `_` or `-` either side; a trailing `.` is
+          # sentence punctuation unless an id character follows it (GATE-ACCEPT.R7).
+          if cut -f2- "$DEF_ROWS" | LC_ALL=C awk -v g="$g" '{ s = $0; L = length(g); o = 0
+              while ((i = index(substr(s, o + 1), g)) > 0) { p = o + i; b = (p > 1) ? substr(s, p - 1, 1) : ""
+                a = substr(s, p + L, 1); a2 = substr(s, p + L + 1, 1)
+                if (b !~ /[A-Za-z0-9_-]/ && a !~ /[A-Za-z0-9_-]/ && !(a == "." && a2 ~ /[A-Za-z0-9]/)) { print; next }
+                o = p }
+            }' | awk -F'|' '
+            { gsub(/\\\|/, "\001") }   # \|-escaped pipes are cell content (BM-INDEX-01), as in §5 and rule 5
             { last = ""; for (i = NF; i >= 1; i--) { c = $i; gsub(/[[:space:]]/, "", c); if (c != "") { last = $i; break } }
               s = toupper(last); gsub(/[^A-Z-]+/, " ", s); n = split(s, T, " ")
               for (i = 1; i <= n; i++) if (T[i] ~ /^(OPEN|PARTIAL|DONE|WONTFIX|ACCEPTED-SKELETON)$/) { if (T[i] == "OPEN") print "hit"; break } }' | grep -q .; then
@@ -1081,7 +1093,9 @@ if [ -f "$LEDGER" ]; then
   esac
 fi
 if [ -f "$DEF" ]; then
-  fut_d="$(LC_ALL=C awk -v now="$NOW_DATE" '/^\|[[:space:]]*D-/ && $0 !~ /future-ok/ {
+  DEF_ROWS_C="$(newtmp)"; bm_deferral_rows "$DEF" > "$DEF_ROWS_C"
+  fut_d="$(LC_ALL=C awk -v now="$NOW_DATE" -v rf="$DEF_ROWS_C" 'BEGIN { while ((getline l < rf) > 0) { split(l, x, "\t"); DR[x[1]] = 1 } }
+    (FNR in DR) && $0 !~ /future-ok/ {
       s = $0; while (match(s, /(OPEN|PARTIAL|DONE|WONTFIX|ACCEPTED-SKELETON|DEFERRED-AGAIN)[^0-9|]*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) {
         d = substr(s, RSTART + RLENGTH - 10, 10); if (d > now) { n++; if (!f) f = "line " NR " " d }; s = substr(s, RSTART + RLENGTH) } }
     END { if (n) print n "\t" f }' "$DEF")"

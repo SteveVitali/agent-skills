@@ -648,7 +648,55 @@ test_passed_gate_deferrals() {
   out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
   { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "references GATE-ACCEPT whose readout says PASSED"; } \
     || { fail "passed-gate: an OPEN row naming a PASSED GATE-ACCEPT was flagged (exit=$rc)"; ok=0; }
+  # the gate id is matched as a whole token: a PASSED GATE-G4 / GATE-G28 / GATE-G1 is not named by a row that
+  # names GATE-G43, GATE-G40, GATE-G28j or GATE-G10 (D- and DF- rows alike) …
+  W="$(tmp)/repo"; cp -R "$HERE/v2-clean" "$W"; mkdir -p "$W/docs/build/readouts"
+  for gg in GATE-G4 GATE-G28 GATE-G1; do sed -e 's/^Status: PENDING/Status: PASSED/' "$HERE/../templates/READOUT.md" > "$W/docs/build/readouts/$gg.md"; done
+  printf '| D-T2-9 | gated by GATE-G43 | pending | GATE-G43 | readout | none | OPEN |\n| D-T2-8 | see GATE-G28j | pending | GATE-G28j | readout | none | OPEN |\n| DF-T2-7 (V) | gated by GATE-G40 and GATE-G10 | pending | GATE-G10 | readout | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
+  out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
+  { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "whose readout says PASSED"; } \
+    || { fail "passed-gate: a row naming GATE-G43/G28j/G40/G10 was matched to PASSED GATE-G4/G28/G1 (exit=$rc)"; printf '%s\n' "$out" | grep -F 'readout says PASSED' | head -4; ok=0; }
+  # … while the exact id still matches, at the end of a sentence or in a list (`GATE-G4.`, `GATE-G28,`)
+  printf '| D-T3-1 | closes at GATE-G4. | pending | the gate | readout | none | OPEN |\n| DF-T3-2 (V) | GATE-G28, then ship | pending | x | readout | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
+  out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "references GATE-G4 whose readout says PASSED" && printf '%s' "$out" | grep -qF "references GATE-G28 whose readout says PASSED" \
+    && ! printf '%s' "$out" | grep -qF "references GATE-G1 whose"; } \
+    || { fail "passed-gate: an exact GATE-G4. / GATE-G28, mention was not matched, or GATE-G1 was (exit=$rc)"; ok=0; }
+  # a DONE row whose status cell holds an escaped `\|` is DONE, not split into an OPEN-led fragment (BM-INDEX-01)
+  W="$(tmp)/repo"; cp -R "$HERE/v2-clean" "$W"; mkdir -p "$W/docs/build/readouts"
+  sed -e 's/^Status: PENDING/Status: PASSED/' "$HERE/../templates/READOUT.md" > "$W/docs/build/readouts/GATE-G4.md"
+  printf '| D-T4-1 | gated by GATE-G4 | x | y | z | w | DONE 2026-09-30 — see `a\\|b` (was: OPEN) |\n| DF-T4-2 (V) | gated by GATE-G4 | x | y | z | w | DONE 2026-09-30 — `p\\|q` (was: OPEN) |\n' >> "$W/docs/tickets/DEFERRALS.md"
+  out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
+  { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "whose readout says PASSED"; } \
+    || { fail "passed-gate: a DONE row with an escaped pipe in its status cell read as OPEN (exit=$rc)"; ok=0; }
   [ "$ok" = 1 ] && say "PASS passed-gate-deferrals"
+}
+
+# ── DEFERRALS ids with any uppercase prefix (bm_deferral_rows): tree mode judges `DF-R8.10-4 (V)` rows as it
+# judges `D-` rows — ids unique, a canonical status, rule 5, no OPEN row on a PASSED gate, no future date. Only
+# a table headed `| id |` admits a non-`D-` prefix, so a stray `| BL-12 |` cross-reference row is not a deferral.
+test_deferral_ids() {
+  local ok=1 W out rc D
+  dfx() { W="$(tmp)/repo"; cp -R "$HERE/v2-clean" "$W"; D="$W/docs/tickets/DEFERRALS.md"; }
+  chk() { out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" --now 2026-10-01T00:00:00Z 2>&1)"; rc=$?; }
+  dfx; printf '| DF-T1-2 (V) | a | b | c | d | e | OPEN |\n| DF-T1-2 (V) | a2 | b | c | d | e | OPEN |\n' >> "$D"; chk
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "duplicate DEFERRALS id 'DF-T1-2 (V)'"; } || { fail "deferral-ids: duplicate DF- id not a violation (exit=$rc)"; ok=0; }
+  dfx; printf '| DF-T1-3 (F) | a | b | c | d | e | MAYBE |\n' >> "$D"; chk
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "DEFERRALS row DF-T1-3 (F) has an invalid (orphan) status 'MAYBE'"; } || { fail "deferral-ids: DF- orphan status not a violation (exit=$rc)"; ok=0; }
+  dfx; printf '\n| id | item | why deferred | unblocked by | how to verify | proxy now | kind | status |\n|---|---|---|---|---|---|---|---|\n| DF-T2-9 | sign | operator only | the operator | readout | none | P | OPEN |\n' >> "$D"; chk
+  printf '%s' "$out" | grep -qF "DEFERRALS row DF-T2-9 (kind P, still owed) has no owner:/trigger:" || { fail "deferral-ids: unscheduled DF- P row not warned (exit=$rc)"; ok=0; }
+  dfx; mkdir -p "$W/docs/build/readouts"; sed -e 's/^Status: PENDING/Status: PASSED/' "$HERE/../templates/READOUT.md" > "$W/docs/build/readouts/GATE-G1.md"
+  printf '| DF-T2-8 (V) | gated by GATE-G1 | pending | GATE-G1 | readout | none | OPEN |\n' >> "$D"; chk
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "an OPEN DEFERRALS row references GATE-G1 whose readout says PASSED"; } || { fail "deferral-ids: OPEN DF- row on a PASSED gate not a violation (exit=$rc)"; ok=0; }
+  dfx; printf '| DF-T2-7 (V) | a | b | c | d | e | DONE 2026-12-24 (rerun) — was: OPEN |\n' >> "$D"; chk
+  printf '%s' "$out" | grep -qF "DEFERRALS.md: 1 status date(s) later than the clock 2026-10-01" || { fail "deferral-ids: future DF- status date not warned (exit=$rc)"; ok=0; }
+  # a hand-kept table split by a blank line or a stray prose line stays one table (its header governs)
+  dfx; printf '  a stray continuation line\n\n| DF-T3-1 (V) | a | b | c | d | e | MAYBE |\n' >> "$D"; chk
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "DEFERRALS row DF-T3-1 (V) has an invalid (orphan) status"; } || { fail "deferral-ids: a DF- row after a blank line was not judged (exit=$rc)"; ok=0; }
+  # guards: a well-formed DF- row is clean; a non-deferral `| BL-12 |` row outside an `| id |` table is not judged
+  dfx; printf '| DF-T2-6 (V) | a | b | c | d | e | DONE 2026-09-30 (rerun) — was: OPEN |\n\n| backlog | note |\n|---|---|\n| BL-12 | cross-reference, no status |\n' >> "$D"; chk
+  [ "$rc" -eq 0 ] || { fail "deferral-ids: a clean DF- row or a stray BL- row outside an id table failed (exit=$rc)"; printf '%s\n' "$out" | grep -E '^    [-~]' | head -5; ok=0; }
+  [ "$ok" = 1 ] && say "PASS deferral-ids"
 }
 
 # ── monorepo layout (0.5.4, BM-ROOT-03): build memory in a subproject, selected by BUILD_MEMORY_ROOT ──
@@ -1002,6 +1050,7 @@ test_planning
 test_history
 test_reqcov
 test_passed_gate_deferrals
+test_deferral_ids
 test_positional_status
 test_monorepo
 test_trace

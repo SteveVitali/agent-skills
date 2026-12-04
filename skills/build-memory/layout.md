@@ -408,10 +408,14 @@ choice. A status flip puts the new status first in the last cell, followed by it
 and the evidence, and keeps the earlier text (`DONE 2026-10-01 (PR #12, rerun green) — was: OPEN
 …`): a row only grows. Row schema:
 `| id | item | why deferred | unblocked by | how to verify | proxy now | status |`; `id` =
-`D-<TICKET>-<n>`; `status` ∈ OPEN | PARTIAL | DONE | WONTFIX | ACCEPTED-SKELETON (a flip
-appends `date -u +%F` + evidence); an optional `kind` column ∈ V | F | D | H (handoff seam) |
-P (human prerequisite) | X. The validator warns on an OPEN/PARTIAL `P` row without `owner:` /
-`trigger:`; history mode fails such a row *added* under the guards marker.
+`D-<TICKET>-<n>` by default — any uppercase prefix (`DF-<TICKET>-<n>`, `[A-Z][A-Z0-9]*-…`) is also a
+row id under a table header whose first cell is `id` (until the next header; a blank line does not end
+it), and a kind tag may follow it in the cell (`DF-R8.10-4 (V)`); the whole first cell is the row's key
+(both validators: `bm_deferral_rows`, `scripts/bm-paths.sh`);
+`status` ∈ OPEN | PARTIAL | DONE | WONTFIX | ACCEPTED-SKELETON (a flip appends `date -u +%F` +
+evidence); an optional `kind` column ∈ V | F | D | H (handoff seam) | P (human prerequisite) | X.
+The validator warns on an OPEN/PARTIAL `P` row without `owner:` / `trigger:`; history mode fails
+such a row *added* under the guards marker.
 `implement-spec` Phase 0.3 reads it; closing any row
 this ticket or its landed prerequisites unblock is in scope; a live check that cannot run
 because a `Live stage` is operator-gated or infrastructure is absent records an OPEN row
