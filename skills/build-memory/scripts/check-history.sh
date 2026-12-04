@@ -63,6 +63,13 @@
 # Bash 3.2+ and git; awk does the date arithmetic (no GNU date). No associative arrays in bash.
 
 set -o pipefail
+# No pathname expansion anywhere in this script: history.policy globs (`append-only docs/program/*/plan.md`)
+# travel in unquoted word lists ($POL_AO, $POL_PATHS, $ARCHIVE_DIRS) and are matched by `case` or handed to
+# git as pathspecs. Expanded against the caller's cwd, a glob became whatever files sat there — so a record
+# went unprotected when the cwd held a decoy match, or when the repo root still held a sibling of a deleted
+# record. `case` patterns are unaffected by -f; this script never globs files. (This script runs as its own
+# process — check-build-memory.sh execs it — so the option does not leak to a caller.)
+set -f
 
 REPO="" ; MODE="" ; ARG="" ; JSON="" ; NOW_ARG="" ; NO_HOOK=0 ; MEMROOT=""
 usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; }
@@ -393,10 +400,14 @@ while IFS="$(printf '\t')" read -r st path; do
       ;;
     deferrals)
       at_head "$path" > "$W/head"
-      # row-annotate: a D-row only grows; a change of its status token appends a dated note
+      # row-annotate: a deferral row only grows; a change of its status token appends a dated note.
+      # A deferral row is a table row whose first cell starts with an id token — `D-<TICKET>-<n>` (layout.md)
+      # or another prefix (`DF-R8.10-4 (V)`: the whole first cell, kind tag included, is the row's key on
+      # both sides). The `| id |` header and the `|---|` separator do not match; neither does prose.
+      DEF_ROW_ERE='^\|[[:space:]]*(D-|[A-Z][A-Z0-9]*-[A-Za-z0-9])'   # a superset of the old `D-`; inlined in the added-rows awk below
       awk -F'\t' '$1 == "A" {print $2 "\t" $4}' "$R" > "$W/arows"
       awk -F'\t' '$1 == "R" {print $2 "\t" $3}' "$R" | while IFS="$(printf '\t')" read -r ln txt; do
-        if printf '%s' "$txt" | grep -qE '^\|[[:space:]]*D-'; then
+        if printf '%s' "$txt" | grep -qE "$DEF_ROW_ERE"; then
           id="$(printf '%s' "$txt" | sed -E 's/^\|[[:space:]]*//; s/[[:space:]]*\|.*$//')"
           new="$(awk -F'\t' -v id="$id" '{ r = $2; sub(/^\|[[:space:]]*/, "", r); sub(/[[:space:]]*\|.*$/, "", r); if (r == id) { print $2; exit } }' "$W/arows")"
           if [ -z "$new" ]; then add V row-annotate "$path" "$ln" "" removed "DEFERRALS row $id was removed — never delete a row (BM-DEFER-01)"; continue; fi
@@ -435,7 +446,7 @@ while IFS="$(printf '\t')" read -r st path; do
         function trim(x) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", x); return x }
         BEGIN { while ((getline l < af) > 0) { split(l, x, "\t"); A[x[1]] = 1 } while ((getline l < chg) > 0) C[l] = 1 }
         /^\|[[:space:]]*id[[:space:]]*\|/ { kc = uc = 0; for (i = 1; i <= NF; i++) { c = tolower(trim($i)); if (c == "kind") kc = i; if (c == "unblocked by") uc = i } next }
-        !(NR in A) || !/^\|[[:space:]]*D-/ { next }
+        !(NR in A) || !/^\|[[:space:]]*(D-|[A-Z][A-Z0-9]*-[A-Za-z0-9])/ { next }   # DEF_ROW_ERE
         { id = trim($2); if (id in C) next
           s = $0; while (match(s, /(OPEN|PARTIAL|DONE|WONTFIX|ACCEPTED-SKELETON|DEFERRED-AGAIN)[^0-9|]*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) { print "D\t" p "\t" NR "\tact\t" substr(s, RSTART + RLENGTH - 10, 10) "\t" $0; s = substr(s, RSTART + RLENGTH) }
           if (kc) { k = $kc; gsub(/[[:space:]*`_]/, "", k)

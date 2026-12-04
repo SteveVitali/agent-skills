@@ -149,6 +149,36 @@ new_case; printf 'allow db/sqitch.plan 2026-10-11T00:00:00Z step #7\n' >> "$W/$P
 printf 'S7 2026-10-10T03:35:00Z t <t@t> # step #7\n' >> "$W/db/sqitch.plan"
 commit_at "$W" 2026-09-28T03:00:00Z "plan"; expect 0 "an allow text with '#7' exempts its own line"
 
+# ── policy globs are patterns, never pathname-expanded against the caller's cwd (HarnessHarness R8.7) ──
+# `append-only plans/*/sqitch.plan` must protect the same records whatever directory the validator runs
+# from: a cwd holding a decoy that matches the glob, a cwd where nothing matches, or the repo's own root
+# (where a deleted record no longer exists to be matched, but a sibling still does).
+pol_glob_base() {   # two policy-governed records under plans/, committed as the new base
+  mkdir -p "$W/plans/core" "$W/plans/old"
+  printf 'seed 2026-09-01T00:00:00Z t <t@t>\nnext 2026-09-02T00:00:00Z t <t@t>\n' > "$W/plans/core/sqitch.plan"
+  printf 'seed 2026-09-01T00:00:00Z t <t@t>\n' > "$W/plans/old/sqitch.plan"
+  printf 'append-only plans/*/sqitch.plan\ndate plans/*/sqitch.plan [0-9]{4}-[0-9]{2}-[0-9]{2}T\n' >> "$W/$POLF"
+  commit_at "$W" 2026-09-27T12:30:00Z "plans"; B0="$(git -C "$W" rev-parse HEAD)"
+}
+expect_from() {   # expect_from <cwd> <exit> <label> [keyword…] — expect, with the validator run from <cwd>
+  local d="$1" here="$PWD"; shift
+  cd "$d" || { fail "history: cannot enter $d"; return; }
+  expect "$@"; cd "$here" || exit 1
+}
+DECOY="$(mktemp -d)"; mkdir -p "$DECOY/plans/decoy"; : > "$DECOY/plans/decoy/sqitch.plan"
+NOMATCH="$(mktemp -d)"
+cwd_of() { case "$at" in decoy) printf '%s' "$DECOY" ;; nomatch) printf '%s' "$NOMATCH" ;; repo) printf '%s' "$W" ;; esac; }
+for at in decoy nomatch repo; do
+  new_case; pol_glob_base; edit "$W/plans/core/sqitch.plan" '!/^next /'; commit_at "$W" 2026-09-28T03:00:00Z "rewrite"
+  expect_from "$(cwd_of)" 1 "policy glob, line removed (cwd: $at)" "[frozen]" "plans/core/sqitch.plan"
+  new_case; pol_glob_base; ( cd "$W" && git rm -q plans/old/sqitch.plan ) >/dev/null 2>&1; commit_at "$W" 2026-09-28T03:00:00Z "drop"
+  expect_from "$(cwd_of)" 1 "policy glob, record deleted (cwd: $at)" "[deleted]" "plans/old/sqitch.plan"
+  # a policy date added in an earlier commit of the range is timed by that commit, not by the range head
+  new_case; pol_glob_base; printf 'T2 2026-09-27T12:59:00Z t <t@t>\n' >> "$W/plans/core/sqitch.plan"; commit_at "$W" 2026-09-27T13:00:00Z "plan"
+  printf 'x\n' > "$W/notes.txt"; commit_at "$W" 2026-09-29T23:00:00Z "later"
+  expect_from "$(cwd_of)" 0 "policy glob, date timed by its own commit (cwd: $at)" "1 record date(s)"
+done
+
 # ── 0.5.1: the report keeps each field under its own key; an unwritable report is unknown (SEED-02c) ──
 new_case; edit "$L" '!/^\| 2026-09-20 /'; commit_at "$W" 2026-09-28T03:00:00Z "drop a gate row"
 bash "$CH" --repo "$W" --range "$B0..HEAD" --now "$NOW" --no-hook --json "$W/h.json" >/dev/null 2>&1
@@ -193,6 +223,25 @@ add_p_table() { printf '\n| id | item | why deferred | unblocked by | how to ver
 new_case; add_p_table; commit_at "$W" 2026-09-28T03:00:00Z "owe"; expect 0 "unscheduled P row added without the guards marker (warning)" "~ deferrals [rule-5]"
 new_case; add_p_table; printf '<!-- build-memory-guards: 1 -->\n' >> "$W/docs/build/README.md"
 commit_at "$W" 2026-09-28T03:00:00Z "owe"; expect 1 "unscheduled P row added under the guards marker" "[rule-5]"
+# Any id prefix is a deferral row, not only `D-`: HarnessHarness writes `| DF-R8.10-4 (V) | … |` (a kind tag in
+# the id cell). Before, such a row fell to the header/rules branch, so a legitimate flip read as a rewrite.
+DF_OPEN='| DF-T1-2 (V) | live probe | budget gated | GATE-G1 | rerun | fixture | OPEN — minted 2026-09-27 |'
+df_base() { printf '%s\n' "$DF_OPEN" >> "$W/docs/tickets/DEFERRALS.md"; commit_at "$W" 2026-09-27T12:30:00Z "mint DF row"; B0="$(git -C "$W" rev-parse HEAD)"; }
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| OPEN — minted 2026-09-27 \|$/, "| DONE 2026-09-28 (rerun green, PR #4) — was: OPEN — minted 2026-09-27 |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "flip"; expect 0 "DF- deferral flipped: new status first, dated, old text kept"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| OPEN — minted 2026-09-27 \|$/, "| OPEN — minted 2026-09-27; re-confirmed 2026-09-28: still gated |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "annotate"; expect 0 "DF- deferral annotated (status kept)"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| live probe \|/, "| live check |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "rewrite"; expect 1 "DF- deferral cell rewritten in place" "[rewritten]" "DF-T1-2 (V)"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| OPEN — minted 2026-09-27 \|$/, "| DONE (rerun green) — was: OPEN — minted 2026-09-27 |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "flip"; expect 1 "DF- deferral status flipped without a date" "[status-date]" "DF-T1-2 (V)"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| OPEN — minted 2026-09-27 \|$/, "| DONE 2026-09-20 (rerun green) — was: OPEN — minted 2026-09-27 |")} {print}'
+commit_at "$W" 2026-09-28T03:00:00Z "flip"; expect 1 "DF- deferral flip back-dated 8 days" "[R2]"
+new_case; df_base; edit "$W/docs/tickets/DEFERRALS.md" '!/^\| DF-T1-2 /'
+commit_at "$W" 2026-09-28T03:00:00Z "drop"; expect 1 "DF- deferral row deleted" "[removed]" "DF-T1-2 (V)"
+new_case; printf '\n| id | item | why deferred | unblocked by | how to verify | proxy now | kind | status |\n|---|---|---|---|---|---|---|---|\n| DF-T2-9 | sign the contract | operator only | the operator | readout | none | P | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
+printf '<!-- build-memory-guards: 1 -->\n' >> "$W/docs/build/README.md"
+commit_at "$W" 2026-09-28T03:00:00Z "owe"; expect 1 "unscheduled DF- P row added under the guards marker" "[rule-5]" "DF-T2-9"
 
 # ── BUILD_INDEX added rows ──────────────────────────────────────────────────
 new_case; printf '| 02 | T2 | ticket | demo/t2 | PR pending | demo/t1 | 2026-09-28 | — | — | n-a | runs/T2.md |\n' >> "$W/docs/build/BUILD_INDEX.md"
