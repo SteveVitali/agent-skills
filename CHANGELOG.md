@@ -3,6 +3,54 @@
 All notable changes to agent-skills are recorded here. Versioning is the plugin version in
 `.claude-plugin/plugin.json`.
 
+## 0.8.0: ticket sizing assumes the worker that will run it — Claude Code, Opus 5.5 with the 1M window, high effort by default — and asks first
+
+A minor release that changes two defaults. The build skills claimed that a sub-agent cannot compact, so the
+`subagent` dispatch target carried a hard one-window ceiling, and `decompose-spec` defaulted to that conservative
+sizing. On Claude Code that is out of date: sub-agents auto-compact as their own context nears the auto-compact
+window, and nest three levels below the main session by default (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; `1`
+turns nesting off) ([Subagents](https://code.claude.com/docs/en/sub-agents)). Decompositions therefore came out
+with tickets far smaller than the worker could take. **Backward-compatible:** a ledger whose `dispatchTarget` is
+a bare tier still validates and is read as sized under that tier's old rules.
+
+### `decompose-spec`
+- **New `worker` parameter**, `<harness>/<model-id>/<effort>[/<context window>]`. The baseline default is
+  `claude-code/claude-opus-5-5[1m]/high`. Rule 1 keeps its margin (working set well under half the window)
+  against that worker's window, roughly 350K tokens for the baseline. That also sits below the ~367K point at
+  which Claude Code v2.1.334+ compacts a native-1M model on `auto`, unless the worker starts with
+  `--autocompact 1M` ([Model configuration](https://code.claude.com/docs/en/model-config)).
+- **`dispatch_target` defaults to `headless`** (was `subagent`). The ceiling is soft wherever the worker can
+  compact (headless, manual, and Claude Code sub-agents), and stays a hard one-window limit for `subagent` on a
+  harness whose sub-agents can't compact.
+- **Phase 0.0 asks before partitioning.** Unless `worker` and `dispatch_target` were both passed, the skill asks
+  the operator (AskUserQuestion or the harness's equivalent) which harness, model, context window, effort and
+  tier the workers will run, recommending the baseline. A non-interactive run uses the baseline and records it
+  as assumed. The answer is recorded in the ledger's `dispatchTarget`
+  (`<tier> · worker=… · window=… · <confirmed|assumed>`) and on a manifest `## Decomposition decisions` line.
+
+### `orchestrate-build`
+- The dispatch-vs-sizing check compares the recorded worker (window, and whether it can compact) with the
+  worker the session can actually dispatch. The subagent tier states the Claude Code compaction and nesting
+  facts and the Agent tool's per-call `effort`. Its `model` option names a family, not the `[1m]` variant, so a
+  pinned model per ticket needs the headless tier.
+- **`drive-build.sh` runs the baseline worker on Claude Code:** `claude -p --model 'claude-opus-5-5[1m]'
+  --effort high` unless `--model`/`--effort` or `DRIVE_BUILD_MODEL`/`DRIVE_BUILD_EFFORT` say otherwise (`none`
+  passes no flag). The new `--effort-for <ID>[,<ID>…]=<level>` raises the effort for named tickets on every
+  harness with an effort flag. The header prints the ledger's `dispatchTarget`. `--agent-cmd` still owns its own
+  flags; the SKILL documents the wrapper pattern that picks the effort from the ledger's `nextTicket`.
+
+### `build-memory`
+- `layout.md` and the `LEDGER.md` / `MANIFEST.md` templates describe the `dispatchTarget` worker fields and the
+  `## Decomposition decisions` worker line. No validator change.
+
+### Tests
+- `orchestrate-build/tests/run-tests.sh`: the baseline model/effort by default, flag-over-environment precedence,
+  `none`, `--effort-for` on claude and codex, a malformed `--effort-for` refused, and `--effort-for` noted as
+  ignored with `--agent-cmd`.
+- `build-memory/tests/run-tests.sh`: decompose-spec names the baseline and the question, and the `LEDGER.md`
+  template records the worker.
+- `tests/lint-skills.sh` retires the unconditional "a subagent cannot compact" claim.
+
 ## 0.7.0: a machine-readable trace line per ticket attempt (BM-TRACE-01), measured for Claude Code, Codex and Devin; per-unit usage from `drive-build.sh` for any harness
 
 A minor release that adds one committed record and one dispatcher log. The point is to evaluate the build skills

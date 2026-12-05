@@ -601,8 +601,11 @@ STUB
   W="$(mkrepo)"; green_stack; L="$W/docs/build/logs/drive-build"
   ubuild "$W"
   [ "$RC" -eq 0 ] || { fail "drive-build usage: exit=$RC (want 0)"; printf '%s\n' "$OUT" | tail -5 | sed 's/^/      /'; }
-  grep -qF -- '-p --permission-mode bypassPermissions --output-format stream-json --verbose' "$W/docs/build/LEDGER.md.agent-argv" \
-    || fail "drive-build usage: claude was not run with --output-format stream-json --verbose"
+  # the baseline worker by default: Opus 5.5 with the 1M window, high effort
+  grep -qF -- '-p --permission-mode bypassPermissions --model claude-opus-5-5[1m] --effort high --output-format stream-json --verbose' "$W/docs/build/LEDGER.md.agent-argv" \
+    || fail "drive-build usage: claude was not run with the baseline model/effort and --output-format stream-json --verbose ($(head -1 "$W/docs/build/LEDGER.md.agent-argv" | cut -c1-140))"
+  printf '%s' "$OUT" | grep -qF 'drive-build: tickets sized for (ledger dispatchTarget): headless' \
+    || fail "drive-build usage: the header does not name the ledger's dispatchTarget"
   [ "$(grep -c '"schema":"build-dispatch/1"' "$L/usage.jsonl" 2>/dev/null)" = 2 ] || fail "drive-build usage: usage.jsonl does not hold one line per unit"
   for kw in '"ticket":"T1","iter":1' '"ticket":"T2","iter":2' '"harness":"claude-code","sessions":["s-T1"],"match":"output"' '"exit_code":0' \
             '"cost_usd":0.5,"num_turns":3' \
@@ -619,11 +622,33 @@ STUB
   grep -qF 'build-trace.py record; BM-TRACE-01' "$W/docs/build/LEDGER.md.prompt" 2>/dev/null \
     || fail "drive-build usage: the prompt does not name the trace record"
 
+  # model/effort overrides: a flag beats DRIVE_BUILD_*; --effort-for raises only the tickets it names
+  W="$(mkrepo)"; green_stack
+  DRIVE_BUILD_MODEL=env-model DRIVE_BUILD_EFFORT=low ubuild "$W" --model claude-sonnet-5 --effort medium --effort-for T0,T2=xhigh
+  [ "$RC" -eq 0 ] || fail "drive-build model/effort: exit=$RC (want 0)"
+  sed -n 1p "$W/docs/build/LEDGER.md.agent-argv" | grep -qF -- '--model claude-sonnet-5 --effort medium --output-format' \
+    || fail "drive-build model/effort: unit 1 did not run --model claude-sonnet-5 --effort medium ($(sed -n 1p "$W/docs/build/LEDGER.md.agent-argv" | cut -c1-140))"
+  sed -n 2p "$W/docs/build/LEDGER.md.agent-argv" | grep -qF -- '--model claude-sonnet-5 --effort xhigh --output-format' \
+    || fail "drive-build model/effort: --effort-for T2=xhigh did not reach unit 2 ($(sed -n 2p "$W/docs/build/LEDGER.md.agent-argv" | cut -c1-140))"
+  printf '%s' "$OUT" | grep -qF 'drive-build: unit T2 runs at effort xhigh (--effort-for)' || fail "drive-build model/effort: the per-ticket effort was not announced"
+  printf '%s' "$OUT" | grep -qF 'unit T1 runs at effort' && fail "drive-build model/effort: T1 announced an override it does not have"
+  # environment defaults; `none` passes no flag (the CLI's own default)
+  W="$(mkrepo)"; green_stack
+  DRIVE_BUILD_MODEL=none DRIVE_BUILD_EFFORT=max ubuild "$W"
+  grep -qF -- '-p --permission-mode bypassPermissions --effort max --output-format' "$W/docs/build/LEDGER.md.agent-argv" \
+    || fail "drive-build model/effort: DRIVE_BUILD_MODEL=none / DRIVE_BUILD_EFFORT=max not applied ($(head -1 "$W/docs/build/LEDGER.md.agent-argv" | cut -c1-140))"
+  grep -qF -- '--model' "$W/docs/build/LEDGER.md.agent-argv" && fail "drive-build model/effort: DRIVE_BUILD_MODEL=none still passed --model"
+  OUT="$(bash "$DRIVE" --ledger "$W/docs/build/LEDGER.md" --effort-for T2 2>&1)"; RC=$?
+  { [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF -- '--effort-for wants <ID>[,<ID>...]=<level>'; } \
+    || fail "drive-build model/effort: a malformed --effort-for was not refused (exit=$RC)"
+
   W="$(mkrepo)"; green_stack; L="$W/docs/build/logs/drive-build"
-  ubuild "$W" --harness codex --model gpt-stub --effort high
+  ubuild "$W" --harness codex --model gpt-stub --effort high --effort-for T2=xhigh
   [ "$RC" -eq 0 ] || { fail "drive-build usage codex: exit=$RC (want 0)"; printf '%s\n' "$OUT" | tail -5 | sed 's/^/      /'; }
   grep -qF -- 'exec --sandbox workspace-write -c sandbox_workspace_write.network_access=true -c approval_policy=never -m gpt-stub -c model_reasoning_effort=high --json' \
     "$W/docs/build/LEDGER.md.agent-argv" || fail "drive-build usage codex: wrong codex flags ($(head -1 "$W/docs/build/LEDGER.md.agent-argv" | cut -c1-140))"
+  sed -n 2p "$W/docs/build/LEDGER.md.agent-argv" | grep -qF -- '-m gpt-stub -c model_reasoning_effort=xhigh --json' \
+    || fail "drive-build usage codex: --effort-for T2=xhigh did not reach unit 2 ($(sed -n 2p "$W/docs/build/LEDGER.md.agent-argv" | cut -c1-140))"
   for kw in '"harness":"codex","sessions":["th-T1"],"match":"output"' '"model":"gpt-stub"' \
             '"source":"codex-rollout","scope":"thread-tree","threads":1,"model_calls":1,"input_tokens":100,"uncached_input_tokens":40,"cache_read_tokens":60'; do
     grep -qF -- "$kw" "$L/usage.jsonl" 2>/dev/null || fail "drive-build usage codex: usage.jsonl lacks $kw"
@@ -653,8 +678,10 @@ STUB
   W="$(mkrepo)"; green_stack; L="$W/docs/build/logs/drive-build"
   OUT="$(STUB_LEDGER="$W/docs/build/LEDGER.md" PATH="$STUBPATH" bash "$DRIVE" --ledger "$W/docs/build/LEDGER.md" \
          --agent-cmd "bash $HERE/stub-agent.sh" --worktree "$W" --ci-interval 1 --ci-max-wait 0 --max-iters 6 \
-         --usage-cmd 'printf "noise\n{\"unit\":\"%s\",\"iter\":%s}\n" "$BUILD_TRACE_UNIT" "$BUILD_TRACE_ITER"' 2>&1)"; RC=$?
+         --usage-cmd 'printf "noise\n{\"unit\":\"%s\",\"iter\":%s}\n" "$BUILD_TRACE_UNIT" "$BUILD_TRACE_ITER"' --effort-for T1=xhigh 2>&1)"; RC=$?
   [ "$RC" -eq 0 ] || fail "drive-build usage --usage-cmd: exit=$RC (want 0)"
+  printf '%s' "$OUT" | grep -qF -- 'note: --model/--effort/--effort-for are ignored with --agent-cmd' \
+    || fail "drive-build usage --usage-cmd: --effort-for with --agent-cmd was not noted as ignored"
   [ "$(cat "$L/usage.jsonl" 2>/dev/null)" = "$(printf '{"unit":"T1","iter":1}\n{"unit":"T2","iter":2}')" ] \
     || fail "drive-build usage --usage-cmd: usage.jsonl is not the command's JSON lines ($(cat "$L/usage.jsonl" 2>/dev/null | tr '\n' ' '))"
   [ "$FAIL" -eq "$ok_before" ] && say "PASS drive-build-usage"

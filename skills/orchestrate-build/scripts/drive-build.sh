@@ -12,7 +12,8 @@
 #
 # Usage:
 #   drive-build.sh --ledger <path> [--skill <name>] [--harness <name>] [--model <id>] [--effort <level>] [--yolo]
-#                  [--agent-cmd "<cmd>"] [--worktree <path>] [--log-dir <path>] [--max-iters <n>]
+#                  [--effort-for <ID>[,<ID>...]=<level>] [--agent-cmd "<cmd>"] [--worktree <path>]
+#                  [--log-dir <path>] [--max-iters <n>]
 #                  [--no-ci-gate] [--ci-interval <s>] [--ci-max-wait <s>] [--print-prompt]
 #                  [--no-usage] [--usage-cmd "<cmd>"]
 #
@@ -23,10 +24,16 @@
 #   --harness     claude | codex | devin | cursor | gemini | goose — the CLI to run (default: the first of
 #                 claude, goose, codex, gemini, devin, cursor-agent on PATH). With --agent-cmd it names the
 #                 harness for usage measurement (default: inferred from the command's first word).
-#   --model / --effort  The model id and reasoning effort for every unit (default: the CLI's own default):
+#   --model / --effort  The model id and reasoning effort for every unit. Default for claude: the decompose-spec
+#                 baseline worker, --model 'claude-opus-5-5[1m]' --effort high (Opus 5.5, 1M window); for the
+#                 other CLIs, the CLI's own default. DRIVE_BUILD_MODEL / DRIVE_BUILD_EFFORT set the same
+#                 values from the environment (a flag wins); the value `none` passes no flag, so the CLI
+#                 uses its own default. Mapping:
 #                   claude -> --model M --effort E          codex  -> -m M -c model_reasoning_effort=E
 #                   devin  -> --model M-E (Devin model ids carry the effort, e.g. swe-2-high)
 #                   cursor -> --model M                     gemini -> -m M          (no effort flag: a note)
+#   --effort-for  Per-ticket effort: units whose id is in the comma-separated list run at <level> instead of
+#                 --effort (repeatable; the first matching list wins), e.g. --effort-for T7,T12=xhigh.
 #   --yolo        Enable UNATTENDED WRITES by appending the CLI's autonomy flag. Off by default: without it,
 #                 headless CLIs do not prompt — they silently DENY edits/commands, so a ticket makes no changes
 #                 and the loop stops at the no-progress guard. Per-CLI mapping (not with --agent-cmd):
@@ -39,7 +46,8 @@
 #                 when you want a tighter posture than blanket bypass.
 #   --agent-cmd   Override the invocation (e.g. "claude -p --permission-mode acceptEdits"). Must accept the
 #                 prompt as a TRAILING POSITIONAL argument. With --agent-cmd you own the autonomy posture and the
-#                 flags; --yolo, --model and --effort are ignored, and usage is read from the harness's store.
+#                 flags; --yolo, --model, --effort and --effort-for are ignored (a wrapper can read the
+#                 ledger's nextTicket to pick its own), and usage is read from the harness's store.
 #   --worktree    Directory to run each invocation in. Default: the ledger's buildWorktree.
 #                 A committed ledger outside <toplevel>/docs/build (a monorepo subproject) exports
 #                 BUILD_MEMORY_ROOT=<its toplevel-relative dir> to every unit and names it in the prompt
@@ -88,7 +96,8 @@ set -euo pipefail
 
 LEDGER="" ; AGENT_CMD="" ; MAX_ITERS=100 ; WORKTREE="" ; LOG_DIR="" ; YOLO=0 ; SKILL_NAME="orchestrate-build"
 CI_GATE=auto ; CI_INTERVAL=60 ; CI_MAX_WAIT=2700 ; PRINT_PROMPT=0 ; USAGE=1 ; STREAM=0 ; EXPORT=0
-HARNESS="" ; MODEL="" ; EFFORT="" ; USAGE_CMD="" ; PROMPT_FLAG=""
+HARNESS="" ; MODEL="" ; EFFORT="" ; USAGE_CMD="" ; PROMPT_FLAG="" ; EFFORT_FOR=()
+BASELINE_MODEL="claude-opus-5-5[1m]" ; BASELINE_EFFORT="high"   # decompose-spec's default worker (claude only)
 
 usage() { grep -E '^#( |$)' "$0" | sed -E 's/^# ?//'; }
 
@@ -111,6 +120,12 @@ while [ $# -gt 0 ]; do
     --harness)   HARNESS="${2:-}"; shift 2 ;;
     --model)     MODEL="${2:-}"; shift 2 ;;
     --effort)    EFFORT="${2:-}"; shift 2 ;;
+    --effort-for)
+      case "${2:-}" in
+        ?*=?*) EFFORT_FOR+=("$2") ;;
+        *) echo "drive-build.sh: --effort-for wants <ID>[,<ID>...]=<level>, got '${2:-}'" >&2; exit 1 ;;
+      esac
+      shift 2 ;;
     -h|--help)   usage; exit 0 ;;
     *) echo "drive-build.sh: unknown arg: $1 (try --help)" >&2; exit 1 ;;
   esac
@@ -167,15 +182,18 @@ case "$HARNESS" in
   *) echo "drive-build.sh: --harness '$HARNESS' is not one of claude|codex|devin|cursor|gemini|goose" >&2; exit 1 ;;
 esac
 
-# Build the base agent argv (everything up to, but not including, the per-unit flags and the trailing prompt).
-BASE_ARGV=() ; AUTONOMY_NOTE=""
+# Build the agent argv in three parts: BASE_ARGV (the CLI and its autonomy flags), the model/effort flags
+# (model_args, per unit, so --effort-for can change the effort) and POST_ARGV (the structured-output flags).
+# Each unit then adds its own flags and the trailing prompt.
+BASE_ARGV=() ; POST_ARGV=() ; AUTONOMY_NOTE=""
 if [ "$PRINT_PROMPT" -eq 1 ]; then
   BASE_ARGV=(manual)                                  # no agent CLI: the operator starts the session
 elif [ -n "$AGENT_CMD" ]; then
   read -r -a BASE_ARGV <<< "$AGENT_CMD"
   [ -n "$HARNESS" ] || HARNESS="$(harness_of "${BASE_ARGV[0]}")"
   [ "$YOLO" -eq 1 ] && echo "drive-build.sh: note: --yolo is ignored with --agent-cmd; bake autonomy into your command." >&2
-  { [ -n "$MODEL" ] || [ -n "$EFFORT" ]; } && echo "drive-build.sh: note: --model/--effort are ignored with --agent-cmd; put them in your command." >&2
+  { [ -n "$MODEL" ] || [ -n "$EFFORT" ] || [ ${#EFFORT_FOR[@]} -gt 0 ]; } && echo "drive-build.sh: note: --model/--effort/--effort-for are ignored with --agent-cmd; put them in your command." >&2
+  MODEL="" ; EFFORT="" ; EFFORT_FOR=()
 else
   if [ -z "$HARNESS" ]; then
     for c in claude goose codex gemini devin cursor-agent; do
@@ -184,54 +202,88 @@ else
     [ -n "$HARNESS" ] || { echo "drive-build.sh: no supported agent CLI (claude|goose|codex|gemini|devin|cursor-agent) on PATH; pass --harness or --agent-cmd" >&2; exit 1; }
   fi
   command -v "$(cli_of "$HARNESS")" >/dev/null 2>&1 || { echo "drive-build.sh: --harness $HARNESS: '$(cli_of "$HARNESS")' is not on PATH" >&2; exit 1; }
+  # Model and effort: flag, else environment, else (claude only) the baseline worker; `none` = the CLI's default.
+  [ -n "$MODEL" ] || MODEL="${DRIVE_BUILD_MODEL:-}"
+  [ -n "$EFFORT" ] || EFFORT="${DRIVE_BUILD_EFFORT:-}"
+  if [ "$HARNESS" = claude ]; then
+    [ -n "$MODEL" ] || MODEL="$BASELINE_MODEL"
+    [ -n "$EFFORT" ] || EFFORT="$BASELINE_EFFORT"
+  fi
+  [ "$MODEL" = none ] && MODEL=""
+  [ "$EFFORT" = none ] && EFFORT=""
   NOEFFORT=0
+  { [ -n "$EFFORT" ] || [ ${#EFFORT_FOR[@]} -gt 0 ]; } && WANT_EFFORT=1 || WANT_EFFORT=0
   case "$HARNESS" in
     claude)
       BASE_ARGV=(claude -p) ; AUTONOMY_NOTE="--permission-mode bypassPermissions"
       [ "$YOLO" -eq 1 ] && BASE_ARGV+=(--permission-mode bypassPermissions)
-      [ -n "$MODEL" ] && BASE_ARGV+=(--model "$MODEL")
-      [ -n "$EFFORT" ] && BASE_ARGV+=(--effort "$EFFORT")
-      if [ "$USAGE" -eq 1 ]; then BASE_ARGV+=(--output-format stream-json --verbose); STREAM=1; fi ;;
+      if [ "$USAGE" -eq 1 ]; then POST_ARGV=(--output-format stream-json --verbose); STREAM=1; fi ;;
     codex)
       BASE_ARGV=(codex exec)
       AUTONOMY_NOTE="--sandbox workspace-write -c sandbox_workspace_write.network_access=true -c approval_policy=never"
       [ "$YOLO" -eq 1 ] && BASE_ARGV+=(--sandbox workspace-write -c sandbox_workspace_write.network_access=true -c approval_policy=never)
-      [ -n "$MODEL" ] && BASE_ARGV+=(-m "$MODEL")
-      [ -n "$EFFORT" ] && BASE_ARGV+=(-c "model_reasoning_effort=$EFFORT")
-      if [ "$USAGE" -eq 1 ]; then BASE_ARGV+=(--json); STREAM=1; fi ;;
+      if [ "$USAGE" -eq 1 ]; then POST_ARGV=(--json); STREAM=1; fi ;;
     devin)
       BASE_ARGV=(devin) ; AUTONOMY_NOTE="--permission-mode dangerous --respect-workspace-trust false"
       [ "$YOLO" -eq 1 ] && BASE_ARGV+=(--permission-mode dangerous --respect-workspace-trust false)
-      if [ -n "$MODEL" ]; then
-        DM="$MODEL"
-        if [ -n "$EFFORT" ]; then
-          case "$DM" in *-minimal|*-low|*-medium|*-high|*-xhigh|*-max) echo "drive-build.sh: note: --model $DM already names an effort; --effort $EFFORT ignored" >&2 ;; *) DM="$DM-$EFFORT" ;; esac
-        fi
-        BASE_ARGV+=(--model "$DM")
-      elif [ -n "$EFFORT" ]; then NOEFFORT=1; fi
+      if [ -n "$MODEL" ] && [ "$WANT_EFFORT" -eq 1 ]; then
+        case "$MODEL" in *-minimal|*-low|*-medium|*-high|*-xhigh|*-max) echo "drive-build.sh: note: --model $MODEL already names an effort; --effort/--effort-for ignored" >&2 ;; esac
+      elif [ "$WANT_EFFORT" -eq 1 ]; then NOEFFORT=1; fi
       [ "$USAGE" -eq 1 ] && EXPORT=1
       PROMPT_FLAG="-p" ;;                             # devin takes the prompt after -p (per-unit flags go first)
     cursor)
       BASE_ARGV=(cursor-agent -p) ; AUTONOMY_NOTE="--force"
       [ "$YOLO" -eq 1 ] && BASE_ARGV+=(--force)
-      [ -n "$MODEL" ] && BASE_ARGV+=(--model "$MODEL")
-      [ -n "$EFFORT" ] && NOEFFORT=1
-      if [ "$USAGE" -eq 1 ]; then BASE_ARGV+=(--output-format stream-json); STREAM=1; fi ;;
+      [ "$WANT_EFFORT" -eq 1 ] && NOEFFORT=1
+      if [ "$USAGE" -eq 1 ]; then POST_ARGV=(--output-format stream-json); STREAM=1; fi ;;
     gemini)
       BASE_ARGV=(gemini) ; AUTONOMY_NOTE="--approval-mode yolo"
       [ "$YOLO" -eq 1 ] && BASE_ARGV+=(--approval-mode yolo)
-      [ -n "$MODEL" ] && BASE_ARGV+=(-m "$MODEL")
-      [ -n "$EFFORT" ] && NOEFFORT=1
-      if [ "$USAGE" -eq 1 ]; then BASE_ARGV+=(--output-format json); STREAM=1; fi
+      [ "$WANT_EFFORT" -eq 1 ] && NOEFFORT=1
+      if [ "$USAGE" -eq 1 ]; then POST_ARGV=(--output-format json); STREAM=1; fi
       PROMPT_FLAG="-p" ;;                             # gemini takes the prompt after -p
     goose)
       BASE_ARGV=(goose run --no-session -q) ; AUTONOMY_NOTE="GOOSE_MODE=auto"
       [ "$YOLO" -eq 1 ] && BASE_ARGV=(env GOOSE_MODE=auto "${BASE_ARGV[@]}")
-      { [ -n "$MODEL" ] || [ -n "$EFFORT" ]; } && echo "drive-build.sh: note: --model/--effort are not mapped for goose; set them in its config" >&2
+      { [ -n "$MODEL" ] || [ "$WANT_EFFORT" -eq 1 ]; } && echo "drive-build.sh: note: --model/--effort are not mapped for goose; set them in its config" >&2
+      MODEL="" ; EFFORT="" ; EFFORT_FOR=()
       PROMPT_FLAG="-t" ;;                             # goose takes the prompt after -t
   esac
   [ "$NOEFFORT" -eq 1 ] && echo "drive-build.sh: note: --effort has no $HARNESS flag here; pass a model id that carries it (--model)" >&2
 fi
+
+# unit_effort <unit id> → the effort for that unit: the first --effort-for list naming it, else --effort.
+unit_effort() {
+  local spec ids id
+  for spec in ${EFFORT_FOR[@]+"${EFFORT_FOR[@]}"}; do
+    ids="${spec%=*}"
+    for id in $(printf '%s' "$ids" | tr ',' ' '); do
+      [ "$id" = "$1" ] && { printf '%s\n' "${spec##*=}"; return 0; }
+    done
+  done
+  printf '%s\n' "$EFFORT"
+}
+# model_args <effort> → MODEL_ARGS, this harness's model/effort flags (empty when neither is set).
+model_args() {
+  local e="$1" dm
+  MODEL_ARGS=()
+  case "$HARNESS" in
+    claude) [ -n "$MODEL" ] && MODEL_ARGS+=(--model "$MODEL"); [ -n "$e" ] && MODEL_ARGS+=(--effort "$e") ;;
+    codex)  [ -n "$MODEL" ] && MODEL_ARGS+=(-m "$MODEL"); [ -n "$e" ] && MODEL_ARGS+=(-c "model_reasoning_effort=$e") ;;
+    devin)
+      if [ -n "$MODEL" ]; then
+        dm="$MODEL"
+        if [ -n "$e" ]; then
+          case "$dm" in *-minimal|*-low|*-medium|*-high|*-xhigh|*-max) : ;; *) dm="$dm-$e" ;; esac
+        fi
+        MODEL_ARGS+=(--model "$dm")
+      fi ;;
+    cursor) [ -n "$MODEL" ] && MODEL_ARGS+=(--model "$MODEL") ;;
+    gemini) [ -n "$MODEL" ] && MODEL_ARGS+=(-m "$MODEL") ;;
+  esac
+  return 0
+}
+MODEL_ARGS=() ; [ "$PRINT_PROMPT" -eq 1 ] || [ -n "$AGENT_CMD" ] || model_args "$EFFORT"
 
 if [ "$PRINT_PROMPT" -ne 1 ] && [ "$YOLO" -ne 1 ] && [ -z "$AGENT_CMD" ]; then
   echo "drive-build.sh: WARNING — running WITHOUT --yolo. In headless mode these CLIs do not prompt; they" >&2
@@ -270,7 +322,9 @@ else CI_NOTE="OFF (explicit opt-out --no-ci-gate)"; fi
 LEDGER_HARNESS="$(status_val harness)"
 echo "drive-build: ledger=$LEDGER harness(ledger)=${LEDGER_HARNESS:-<not recorded>}"
 if [ -n "$MEM_REL" ]; then echo "drive-build: memory root=$MEM_REL (BUILD_MEMORY_ROOT, exported to every unit)"; fi
-echo "drive-build: agent=[${BASE_ARGV[*]}] harness=${HARNESS:-<unknown>} yolo=$YOLO worktree=${WORKTREE:-<none>} logs=$LOG_DIR max-iters=$MAX_ITERS ci-gate=$CI_NOTE"
+DISPATCH_TARGET="$(status_val dispatchTarget)"
+if [ -n "$DISPATCH_TARGET" ]; then echo "drive-build: tickets sized for (ledger dispatchTarget): $DISPATCH_TARGET"; fi
+echo "drive-build: agent=[${BASE_ARGV[*]}${MODEL_ARGS[*]+ ${MODEL_ARGS[*]}}${POST_ARGV[*]+ ${POST_ARGV[*]}}] harness=${HARNESS:-<unknown>} yolo=$YOLO worktree=${WORKTREE:-<none>} logs=$LOG_DIR max-iters=$MAX_ITERS ci-gate=$CI_NOTE"
 
 # Dispatch usage (BM-TRACE-01): one build-dispatch/1 line per unit, appended to the gitignored
 # <log-dir>/usage.jsonl. Never fatal: a missing python3, an unknown harness or an unreadable store is a note, and
@@ -395,7 +449,10 @@ write the operator digest (orchestrate-build §4, scripts/digest.sh). A ticket's
   LOG="$LOG_DIR/iter-${ITER}-${NEXT}.log" ; JLOG="$LOG_DIR/iter-${ITER}-${NEXT}.jsonl"
   ELOG="$LOG_DIR/iter-${ITER}-${NEXT}.atif.json"
   UNIT_ARGS=() ; [ "$EXPORT" -eq 1 ] && UNIT_ARGS=(--export "$ELOG")
-  ARGV=( "${BASE_ARGV[@]}" ${UNIT_ARGS[@]+"${UNIT_ARGS[@]}"} ${PROMPT_FLAG:+"$PROMPT_FLAG"} "$PROMPT" )
+  UEFFORT="$(unit_effort "$NEXT")" ; model_args "$UEFFORT"
+  [ "$UEFFORT" != "$EFFORT" ] && echo "drive-build: unit $NEXT runs at effort $UEFFORT (--effort-for)"
+  ARGV=( "${BASE_ARGV[@]}" ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} ${POST_ARGV[@]+"${POST_ARGV[@]}"} \
+         ${UNIT_ARGS[@]+"${UNIT_ARGS[@]}"} ${PROMPT_FLAG:+"$PROMPT_FLAG"} "$PROMPT" )
   export BUILD_TRACE_DISPATCH="${TRACE_DISPATCH_SET:-headless}" BUILD_TRACE_RUN="${TRACE_RUN_SET:-$RUN_ID/iter-$ITER}"
   T_START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 

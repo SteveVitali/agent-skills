@@ -41,9 +41,12 @@ the advertised window and is driven by more than raw token count:
 
 **Design consequence:** rule 1 targets each ticket's *working set* — spec slice + code read + tests + the
 self-review/gap/verify passes `implement-spec` runs *inside* the ticket — at **well under half** the window, not
-merely "under the limit." And because a **subagent cannot compact across windows** (it fails on overflow), the
-`dispatch_target` turns this into a *hard* ceiling on the subagent path and a *soft* one (compaction, at a
-fidelity cost) on the headless/manual paths — so the skill sizes to the declared target.
+merely "under the limit." The window is the recorded **worker's** — by default Claude Code running Opus 5.5 with
+the 1M-token window at high effort, confirmed with the operator before partitioning. Whether overflow is soft or
+hard depends on whether that worker can compact: a headless or manual session compacts (at a fidelity cost), and
+so do sub-agents on Claude Code, which auto-compact as their own context nears the auto-compact window
+([Subagents](https://code.claude.com/docs/en/sub-agents)). On a harness whose sub-agents can't compact, the
+`subagent` path keeps a *hard* one-window ceiling — so the skill sizes to the recorded worker and dispatch target.
 
 ## 3. The lower bound: fragmented decisions + fixed cost (don't over-factor)
 
@@ -129,7 +132,8 @@ once in `skills/build-memory/layout.md`, which this skill cites rather than rest
 
 - **The estimate is a heuristic.** "Fits one fresh context" is judged, not measured; the mitigation is
   `orchestrate-build`'s run-time **split-on-overflow** (a ticket that overflows is re-decomposed) and
-  **merge-trivial** adaptivity, plus sizing to the conservative (subagent) ceiling by default.
+  **merge-trivial** adaptivity, plus the well-under-half margin against the recorded worker's window (a hard
+  one-window ceiling only where the worker can't compact).
 - **Optimality is not provable.** Minimum-`N` under these constraints is a graph-partition problem the skill
   approximates with judgment + one adversarial pass, not a solver. Two runs may legitimately differ.
 - **Garbage in.** A spec with no derivable design cannot be decomposed — the skill hard-stops rather than

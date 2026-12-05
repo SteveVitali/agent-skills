@@ -102,11 +102,16 @@ a terminal can execute. Only the *dispatch* step binds to harness capability.
   boundary, recorded as a PHASE LOG `harness-switch` entry (old → new, reason, the operator's words verbatim),
   and the first ticket after it re-runs orient, the validator and the CI read before dispatch. A switch the
   operator did not ask for → pause and ask.
-- **Check dispatch-vs-sizing coherence.** Read the ledger's `dispatchTarget` (what `decompose-spec` sized the
-  tickets for). A `subagent` worker cannot compact, so it has a *hard* one-window ceiling; a `headless` worker
-  can compact. If the tickets were sized for `headless` but you can only dispatch via `subagent`, they may
-  overflow — raise the dispatch tier, or re-run `decompose-spec` with `dispatch_target=subagent`. Warn and let
-  the operator decide rather than proceeding into likely overflow.
+- **Check dispatch-vs-sizing coherence.** Read the ledger's `dispatchTarget`: the tier and the `worker=` the
+  tickets were sized for (`decompose-spec`'s baseline is `claude-code/claude-opus-5-5[1m]/high`, Opus 5.5 with
+  the 1M window; `assumed` means the operator never confirmed it). Compare it with the worker you can actually
+  dispatch. **Window:** a worker with a smaller context window than the recorded one (another model, or
+  `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`) may overflow tickets sized for the larger one. **Compaction:** headless and
+  manual workers compact, and so do Claude Code sub-agents (they auto-compact, and nest three levels below the
+  main session by default — `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`); a sub-agent on a harness whose sub-agents
+  can't compact has a *hard* one-window ceiling. On a mismatch, warn and let the operator decide: dispatch the
+  recorded worker, or re-run `decompose-spec` with the `worker` / `dispatch_target` you have. A bare tier with no
+  `worker=` is an older ledger, sized under that tier's old rules (`subagent` = one conservative window).
 
 ---
 
@@ -216,11 +221,18 @@ The dispatch tier only changes *how* that fresh context is created:
 - **headless** — the external loop (`scripts/drive-build.sh`) is what creates each fresh top-level process; you
   are one such process, so **run this one ticket via `implement-spec` in your own full window, update the
   ledger, and stop** — do not launch the loop or advance to another unit. (Set up the loop once, outside a
-  ticket, with `drive-build.sh --ledger <path> --yolo`.)
+  ticket, with `drive-build.sh --ledger <path> --yolo`. On Claude Code it runs the baseline worker,
+  `--model 'claude-opus-5-5[1m]' --effort high`, unless `--model`/`--effort` or `DRIVE_BUILD_MODEL`/
+  `DRIVE_BUILD_EFFORT` say otherwise; `--effort-for T7,T12=xhigh` raises named tickets — see Dispatch.)
 - **subagent** — spawn one subagent with the invocation above as its prompt; it returns the compact evidence
-  report (its own implementation noise stays out of your context). Default nesting depth is enough that
-  `implement-spec`'s own fresh-context review still runs inside it; where a harness pins nesting to 1,
-  `implement-spec` falls back to its on-disk review discipline (it says so itself).
+  report (its own implementation noise stays out of your context). On Claude Code the sub-agent auto-compacts
+  like a top-level session, and nesting reaches three levels below the main session by default
+  (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`), so `implement-spec`'s own fresh-context review still runs inside it.
+  Pass the ticket's effort with the Agent tool's `effort` parameter. Its `model` option names a family alias, not
+  an exact model id, so pinning an exact model per ticket needs the headless tier (a sub-agent's window is its
+  own model's, and Opus 4.7 and later run 1M natively). Where a harness pins
+  nesting to 1 (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`), `implement-spec` falls back to its on-disk review
+  discipline (it says so itself); where its sub-agents can't compact, the worker has one hard window (§0).
 - **manual** — print the exact fresh-session command and STOP; the human runs it in a fresh session, then
   re-invokes `orchestrate-build` (`drive-build.sh --print-prompt` prints it after the loop's mechanical checks —
   see Dispatch).
@@ -294,9 +306,9 @@ not a block.
 ### 2.4 Adaptivity — the plan is revisable (BM-MANIFEST-03)
 - If the worker reports it **overflowed its context / had to compact heavily / this was really two concerns**,
   the ticket was mis-sized: **split it.** Re-invoke `decompose-spec` on just this ticket's scope (same
-  `dispatch_target`); write the sub-tickets as `<ID>a`/`<ID>b` files, mark the original `superseded-by-split` in
-  its manifest gate cell (keep the original file), add a `## Plan extensions` line, and append a `split` PHASE
-  LOG entry.
+  `dispatch_target` and `worker`); write the sub-tickets as `<ID>a`/`<ID>b` files, mark the original
+  `superseded-by-split` in its manifest gate cell (keep the original file), add a `## Plan extensions` line, and
+  append a `split` PHASE LOG entry.
 - To **insert** a ticket at run time, author its contract through `decompose-spec mode=extend` scoped to the
   insert (Phase 3 contract + Phase 4 fresh-context review) — never draft the next ticket ad hoc at a boundary.
   Then use the next filename suffix letter (`16a_…`, `16b_…`), add its chain-table row under the current
@@ -382,8 +394,16 @@ The loop is portable; only this step is harness-specific. Bind to the best avail
 | Tier | Mechanism | Harnesses | Notes |
 |---|---|---|---|
 | **headless** *(recommended automation)* | `scripts/drive-build.sh` discovers a headless agent CLI and runs a fresh process per ticket | Claude Code (`claude -p`), Codex (`codex exec`), Devin CLI (`devin -p`), Cursor CLI (`cursor-agent -p`), Gemini CLI (`gemini -p`), Goose (`goose run`) — `--harness` picks one | Zero orchestrator accumulation; truest fresh context; full per-ticket rigor. Scope permissions and set a per-run budget/turn cap. |
-| **subagent** | one isolated sub-context per ticket | Claude Code (Agent tool); any harness with an isolated-subagent primitive | Simplest where available; keeps the orchestrator thin for free |
+| **subagent** | one isolated sub-context per ticket | Claude Code (Agent tool); any harness with an isolated-subagent primitive | Simplest where available; keeps the orchestrator thin for free. Claude Code sub-agents auto-compact (soft ceiling) and take a per-call `effort`; elsewhere check whether they compact |
 | **manual** *(floor)* | print the command; human opens a fresh session | every harness, incl. IDE-only agents (Windsurf, Cursor) and a human with a terminal | No worse than the fully-manual predecessor; still fully ledger-driven and resumable |
+
+**Model and effort for headless workers.** Run the worker the tickets were sized for (§0). For `claude`,
+`drive-build.sh` defaults to the baseline, `--model 'claude-opus-5-5[1m]' --effort high`; `--model`/`--effort`
+(or `DRIVE_BUILD_MODEL`/`DRIVE_BUILD_EFFORT`, `none` = the CLI's own default) override it for every unit, and
+`--effort-for <ID>[,<ID>…]=<level>` (repeatable) overrides the effort for the named tickets only, e.g. `xhigh`
+for the ones `## Decomposition decisions` flags as hardest. An `--agent-cmd` owns its own flags; a wrapper that
+reads the ledger's `nextTicket` does the same job, e.g. `claude -p --model 'claude-opus-5-5[1m]' --effort
+"$effort" --permission-mode bypassPermissions "$@"` with `$effort` chosen from the ticket id.
 
 **A harness with no headless CLI in the discovery list** (a desktop or IDE agent): use `--agent-cmd` if it has a
 non-interactive prompt mode, otherwise the `manual` tier. For `manual`, `drive-build.sh --ledger <path>
