@@ -252,6 +252,18 @@ new_case; printf '\n| backlog | note |\n|---|---|\n| BL-12 | cross-reference |\n
 commit_at "$W" 2026-09-27T12:30:00Z "xref"; B0="$(git -C "$W" rev-parse HEAD)"
 edit "$W/docs/tickets/DEFERRALS.md" '{sub(/\| cross-reference \|$/, "| cross-reference; now DONE 2026-09-28 |")} {print}'
 commit_at "$W" 2026-09-28T03:00:00Z "grow"; expect 1 "a BL- row outside an | id | table is not a deferral row" "[append-only]" "DEFERRALS line"
+# A same-day flip (HarnessHarness R8.21a, DF-R8.5-1: `DONE 2026-12-04T23:46:01Z` on a row already holding
+# `2026-12-04T20:15:18Z`): a full timestamp the row does not carry counts as the flip's date; a bare date it
+# already holds, or a re-used timestamp, does not. The admitted timestamp is still judged by R1/R2.
+DF_TS='| DF-T1-3 (V) | live probe | budget gated | GATE-G1 | rerun | fixture | OPEN — minted 2026-09-28T01:00:00Z |'
+df_ts() { printf '%s\n' "$DF_TS" >> "$W/docs/tickets/DEFERRALS.md"; commit_at "$W" "${1:-2026-09-28T01:30:00Z}" "mint DF row"; B0="$(git -C "$W" rev-parse HEAD)"; }
+df_ts_flip() { edit "$W/docs/tickets/DEFERRALS.md" "{sub(/\\| OPEN — minted ${2:-2026-09-28T01:00:00Z} \\|\$/, \"| $1 — was: OPEN — minted ${2:-2026-09-28T01:00:00Z} |\")} {print}"; commit_at "$W" 2026-09-28T03:00:00Z "flip"; }
+new_case; df_ts; df_ts_flip "DONE 2026-09-28T02:55:00Z (rerun green, PR #5)"; expect 0 "same-day flip with a new timestamp passes"
+new_case; df_ts; df_ts_flip "DONE 2026-09-28 (rerun green, PR #5)"; expect 1 "same-day flip with only a bare date the row holds" "[status-date]" "DF-T1-3 (V)"
+new_case; df_ts; df_ts_flip "DONE 2026-09-28T01:00:00Z (rerun green, PR #5)"; expect 1 "same-day flip re-using the row's timestamp" "[status-date]" "DF-T1-3 (V)"
+new_case; df_ts; df_ts_flip "DONE 2026-09-28T09:00:00Z (rerun green, PR #5)"; expect 1 "same-day flip timestamp later than its commit" "[R1]" "2026-09-28T09:00:00Z"
+new_case; DF_TS='| DF-T1-3 (V) | live probe | budget gated | GATE-G1 | rerun | fixture | OPEN — minted 2026-09-27T12:30:00Z |'
+df_ts 2026-09-27T12:40:00Z; df_ts_flip "DONE 2026-09-28 (rerun green, PR #5)" 2026-09-27T12:30:00Z; expect 0 "flip with a new calendar date still passes (timestamped row)"
 
 # ── BUILD_INDEX added rows ──────────────────────────────────────────────────
 new_case; printf '| 02 | T2 | ticket | demo/t2 | PR pending | demo/t1 | 2026-09-28 | — | — | n-a | runs/T2.md |\n' >> "$W/docs/build/BUILD_INDEX.md"

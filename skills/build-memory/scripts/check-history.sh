@@ -412,7 +412,8 @@ while IFS="$(printf '\t')" read -r st path; do
           new="$(awk -F'\t' -v id="$id" '{ r = $2; sub(/^\|[[:space:]]*/, "", r); sub(/[[:space:]]*\|.*$/, "", r); if (r == id) { print $2; exit } }' "$W/arows")"
           if [ -z "$new" ]; then add V row-annotate "$path" "$ln" "" removed "DEFERRALS row $id was removed — never delete a row (BM-DEFER-01)"; continue; fi
           # Grown, not rewritten: every old cell's text survives in the same cell (the last cell's leading
-          # status token aside); a changed leading status carries a date the old row did not have.
+          # status token aside); a changed leading status carries a date the old row did not have, or a full
+          # `YYYY-MM-DDTHH:MM:SSZ` timestamp it did not have (a second flip on a day the row already names).
           verdict="$(OLDROW="$txt" NEWROW="$new" LC_ALL=C awk '
             function nz(x) { gsub(/[*`]/, "", x); gsub(/[[:space:]]+/, " ", x); sub(/^ /, "", x); sub(/ $/, "", x); return x }
             function cells(r, C,   u) { u = r; sub(/^[[:space:]]*\|/, "", u); sub(/\|[[:space:]]*$/, "", u); return split(u, C, "|") }
@@ -424,16 +425,19 @@ while IFS="$(printf '\t')" read -r st path; do
               if (bad) { print "rewritten"; exit }
               if (lead(O[no]) != lead(N[nn])) {
                 s = n; nd = 0; while (match(s, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) { if (!index(o, substr(s, RSTART, RLENGTH))) nd = 1; s = substr(s, RSTART + RLENGTH) }
+                s = n; while (match(s, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z/)) { if (!index(o, substr(s, RSTART, RLENGTH))) nd = 1; s = substr(s, RSTART + RLENGTH) }
                 print (nd ? "flip" : "flip-undated"); exit }
               print "grown" }')"
           case "$verdict" in
             rewritten) add V row-annotate "$path" "$ln" "" rewritten "DEFERRALS row $id was rewritten, not grown — keep every cell's text and add the note (BM-DEFER-01, BM-HIST-01)"; continue ;;
-            flip-undated) add V row-annotate "$path" "$ln" "" status-date "DEFERRALS row $id changed status without a dated note (\`date -u +%F\` + evidence) (BM-DEFER-01)" ;;
+            flip-undated) add V row-annotate "$path" "$ln" "" status-date "DEFERRALS row $id changed status without a dated note (a \`date -u +%F\` the row lacks, or on a day it already names a \`date -u +%FT%TZ\` it lacks, + evidence) (BM-DEFER-01)" ;;
           esac
           grown="$new"
           hl="$(awk -F'\t' -v id="$id" '{ r = $2; sub(/^\|[[:space:]]*/, "", r); sub(/[[:space:]]*\|.*$/, "", r); if (r == id) { print $1; exit } }' "$W/arows")"
-          printf '%s' "$grown" | grep -oE '(OPEN|PARTIAL|DONE|WONTFIX|ACCEPTED-SKELETON|DEFERRED-AGAIN)[^0-9|]{0,12}[0-9]{4}-[0-9]{2}-[0-9]{2}' | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}$' \
-            | while IFS= read -r d; do case "$txt" in *"$d"*) continue ;; esac; printf '%s\t%s\tact\t%s\t%s\n' "$path" "$hl" "$d" "$new" >> "$W/dates"; done
+          # The act's date is judged by R1/R2: a new calendar date at date precision (as before); a new
+          # timestamp on a day the row already names (the same-day flip the verdict admits) by its time.
+          printf '%s' "$grown" | grep -oE '(OPEN|PARTIAL|DONE|WONTFIX|ACCEPTED-SKELETON|DEFERRED-AGAIN)[^0-9|]{0,12}[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?' | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?$' \
+            | while IFS= read -r d; do case "$txt" in *"$d"*) continue ;; *"${d%%T*}"*) ;; *) d="${d%%T*}" ;; esac; printf '%s\t%s\tact\t%s\t%s\n' "$path" "$hl" "$d" "$new" >> "$W/dates"; done
           printf '%s\n' "$id" >> "$W/def.changed"
         else
           t="$(printf '%s' "$txt" | norm)"; [ -n "$t" ] || continue
