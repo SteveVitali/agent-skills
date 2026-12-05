@@ -406,7 +406,9 @@ deferred by default**: a `P` row, or any row whose `unblocked by` names a person
 appended `DEFERRED-AGAIN <date -u +%F>` note) stops the chain for the operator's explicit
 choice. A status flip puts the new status first in the last cell, followed by its `date -u +%F`
 and the evidence, and keeps the earlier text (`DONE 2026-10-01 (PR #12, rerun green) — was: OPEN
-…`): a row only grows. Row schema:
+…`): a row only grows. The flip's date is one the row did not already carry; on a day the row
+already names, a full `date -u +%FT%TZ` timestamp it did not carry counts instead (a bare date it
+already holds, or a re-used timestamp, does not). Row schema:
 `| id | item | why deferred | unblocked by | how to verify | proxy now | status |`; `id` =
 `D-<TICKET>-<n>` by default — any uppercase prefix (`DF-<TICKET>-<n>`, `[A-Z][A-Z0-9]*-…`) is also a
 row id under a table header whose first cell is `id` (until the next header; a blank line does not end
@@ -707,7 +709,7 @@ lines a change adds or removes**, so legacy records never fail for what they alr
 | LEDGER `## GATE DECISIONS`, every `## PHASE LOG…`, `## OPEN FINDINGS…`, `## RETURN PASS…` | append-only + append position: an addition is one block after the region's last non-blank line |
 | other LEDGER regions below the head | append-only |
 | LEDGER head (title, provenance, OPERATING MODE, CURRENT STATE) | living-archived: a CURRENT STATE value may change; other removed text is archived byte-for-byte under `reports/ledger-archive/` in the same change, with a pointer comment naming the file |
-| `DEFERRALS.md` rows | row-annotate: every old cell's text survives; a new leading status carries a date the row did not have |
+| `DEFERRALS.md` rows | row-annotate: every old cell's text survives; a new leading status carries a date the row did not have, or a full `YYYY-MM-DDTHH:MM:SSZ` timestamp it did not have |
 | `readouts/*` | append-only except the single `Status:` line (no in-place ticks, no deleted guard text) |
 | `runs/<ID>.md` once its header carries a dated `Closed:` stamp (before its first `##` heading; `- **Closed:** none.` in a body section is not a close) | append-only (one honest closeout; a later fact is an appended dated note) |
 | `BUILD_INDEX.md` | append-only; an added row has the header's column count, a seq not used before and a real PR |
