@@ -658,12 +658,12 @@ test_passed_gate_deferrals() {
   # names GATE-G43, GATE-G40, GATE-G28j or GATE-G10 (D- and DF- rows alike) …
   W="$(tmp)/repo"; cp -R "$HERE/v2-clean" "$W"; mkdir -p "$W/docs/build/readouts"
   for gg in GATE-G4 GATE-G28 GATE-G1; do sed -e 's/^Status: PENDING/Status: PASSED/' "$HERE/../templates/READOUT.md" > "$W/docs/build/readouts/$gg.md"; done
-  printf '| D-T2-9 | gated by GATE-G43 | pending | GATE-G43 | readout | none | OPEN |\n| D-T2-8 | see GATE-G28j | pending | GATE-G28j | readout | none | OPEN |\n| DF-T2-7 (V) | gated by GATE-G40 and GATE-G10 | pending | GATE-G10 | readout | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
+  printf '| D-T2-9 | gated by GATE-G43 | pending | GATE-G43 | readout | none | OPEN |\n| D-T2-8 | see GATE-G28j | pending | GATE-G28j | readout | none | OPEN |\n| DF-T2-7 (V) | gated by GATE-G40 and GATE-G10 | pending | GATE-G40 and GATE-G10 | readout | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
   out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
   { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "whose readout says PASSED"; } \
     || { fail "passed-gate: a row naming GATE-G43/G28j/G40/G10 was matched to PASSED GATE-G4/G28/G1 (exit=$rc)"; printf '%s\n' "$out" | grep -F 'readout says PASSED' | head -4; ok=0; }
   # … while the exact id still matches, at the end of a sentence or in a list (`GATE-G4.`, `GATE-G28,`)
-  printf '| D-T3-1 | closes at GATE-G4. | pending | the gate | readout | none | OPEN |\n| DF-T3-2 (V) | GATE-G28, then ship | pending | x | readout | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
+  printf '| D-T3-1 | closes at the gate | pending | closes at GATE-G4. | readout | none | OPEN |\n| DF-T3-2 (V) | then ship | pending | GATE-G28, then ship | readout | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"
   out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
   { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "references GATE-G4 whose readout says PASSED" && printf '%s' "$out" | grep -qF "references GATE-G28 whose readout says PASSED" \
     && ! printf '%s' "$out" | grep -qF "references GATE-G1 whose"; } \
@@ -675,6 +675,38 @@ test_passed_gate_deferrals() {
   out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?
   { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "whose readout says PASSED"; } \
     || { fail "passed-gate: a DONE row with an escaped pipe in its status cell read as OPEN (exit=$rc)"; ok=0; }
+  # a row is scoped to a gate by its `unblocked by` cell (its exit), located by the table header as in rule 5.
+  # pg4: a fresh v2-clean repo with a PASSED GATE-G4 readout (its DEFERRALS table is headed `| id | … | unblocked by | … |`)
+  pg4() { W="$(tmp)/repo"; cp -R "$HERE/v2-clean" "$W"; mkdir -p "$W/docs/build/readouts"
+    sed -e 's/^Status: PENDING/Status: PASSED/' "$HERE/../templates/READOUT.md" > "$W/docs/build/readouts/GATE-G4.md"; }
+  pgrun() { out="$(bash "$SCRIPTS/check-build-memory.sh" "$W" 2>&1)"; rc=$?; }
+  # the PASSED gate only in `unblocked by` of an OPEN row → violation (D- and DF- rows alike)
+  pg4; printf '| D-T5-1 | live leg | needs the stage | GATE-G4 | rerun | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"; pgrun
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "an OPEN DEFERRALS row references GATE-G4 whose readout says PASSED"; } \
+    || { fail "passed-gate: an OPEN row whose 'unblocked by' names PASSED GATE-G4 was not a violation (exit=$rc)"; ok=0; }
+  pg4; printf '| DF-T5-2 (V) | live leg | needs the stage | the operator at GATE-G4 | rerun | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"; pgrun
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "an OPEN DEFERRALS row references GATE-G4 whose readout says PASSED"; } \
+    || { fail "passed-gate: an OPEN DF- row whose 'unblocked by' names PASSED GATE-G4 was not a violation (exit=$rc)"; ok=0; }
+  # … and an escaped `\|` in an earlier cell does not shift the column away from it (BM-INDEX-01)
+  pg4; printf '| D-T5-3 | reads `a\\|b` | x | GATE-G4 | rerun | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"; pgrun
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "an OPEN DEFERRALS row references GATE-G4 whose readout says PASSED"; } \
+    || { fail "passed-gate: an escaped pipe in the item cell hid GATE-G4 in 'unblocked by' (exit=$rc)"; ok=0; }
+  # the PASSED gate named only in the item, why-deferred or status cell of an OPEN row → no violation
+  pg4; printf '| D-T5-4 | found during the GATE-G4 review | x | REC.1 | rerun | none | OPEN |\n| DF-T5-5 (V) | live leg | GATE-G4 passed without it | R9.2 | rerun | none | OPEN |\n| DF-T5-6 (V) | live leg | x | R9.3 | rerun | none | OPEN — 2026-09-30 re-scoped after GATE-G4 (was: GATE-G4) |\n' >> "$W/docs/tickets/DEFERRALS.md"; pgrun
+  { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "whose readout says PASSED"; } \
+    || { fail "passed-gate: an OPEN row naming PASSED GATE-G4 only in item/why/status was flagged (exit=$rc)"; printf '%s\n' "$out" | grep -F 'readout says PASSED' | head -2; ok=0; }
+  # a DONE row naming the PASSED gate in `unblocked by` → no violation (positional status)
+  pg4; printf '| D-T5-7 | live leg | x | GATE-G4 | rerun | none | DONE 2026-09-30 (rerun green) — was: OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"; pgrun
+  { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "whose readout says PASSED"; } \
+    || { fail "passed-gate: a DONE row whose 'unblocked by' names PASSED GATE-G4 was flagged (exit=$rc)"; ok=0; }
+  # token boundary in the narrowed cell: GATE-G43 in `unblocked by` does not name PASSED GATE-G4
+  pg4; printf '| D-T5-8 | live leg | x | GATE-G43 | rerun | none | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"; pgrun
+  { [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qF "whose readout says PASSED"; } \
+    || { fail "passed-gate: GATE-G43 in 'unblocked by' was matched to PASSED GATE-G4 (exit=$rc)"; ok=0; }
+  # a table with no `unblocked by` column keeps the whole-row match (legacy layouts are not loosened)
+  pg4; printf '\n| id | item | notes | status |\n|---|---|---|---|\n| D-T5-9 | live leg | found during the GATE-G4 review | OPEN |\n' >> "$W/docs/tickets/DEFERRALS.md"; pgrun
+  { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "an OPEN DEFERRALS row references GATE-G4 whose readout says PASSED"; } \
+    || { fail "passed-gate: an OPEN row naming PASSED GATE-G4 in a table without 'unblocked by' was not a violation (exit=$rc)"; ok=0; }
   [ "$ok" = 1 ] && say "PASS passed-gate-deferrals"
 }
 

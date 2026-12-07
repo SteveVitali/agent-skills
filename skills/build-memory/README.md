@@ -67,9 +67,11 @@ exit-code-gated and runnable in CI.
 - **The validator reads structure, not meaning.** It confirms a ticket cites a requirement id
   that exists; it cannot confirm the ticket actually *satisfies* it — that is the worker's
   gap analysis and the capstone's job.
-- **The "no OPEN row past a PASSED gate" check keys on the gate id appearing in the row.** A
-  deferral scoped to a phase but not naming its gate id will not be caught; scope deferrals by
-  citing the gate.
+- **The "no OPEN row past a PASSED gate" check keys on the gate id appearing in the row's
+  `unblocked by` cell** (its exit; the whole row in a table without that column). A deferral
+  scoped to a phase but not naming its gate id there will not be caught; scope deferrals by
+  citing the gate in `unblocked by`. A gate named only in the item, why-deferred or status
+  cell (a description or a dated history note) does not scope the row.
 - **Not a scheduler or a merge tool.** Sequencing, merging, and CI are deliberately elsewhere
   (`orchestrate-build`, `reconcile-build integration`, the operator).
 
