@@ -418,7 +418,11 @@ it), and a kind tag may follow it in the cell (`DF-R8.10-4 (V)`); the whole firs
 `status` ∈ OPEN | PARTIAL | DONE | WONTFIX | ACCEPTED-SKELETON (a flip appends `date -u +%F` +
 evidence); an optional `kind` column ∈ V | F | D | H (handoff seam) | P (human prerequisite) | X.
 The validator warns on an OPEN/PARTIAL `P` row without `owner:` / `trigger:`; history mode fails
-such a row *added* under the guards marker.
+such a row *added* under the guards marker. Tree mode fails an `OPEN` row scoped to a gate whose
+readout says PASSED (`GATE-ACCEPT` exempt). A row is scoped to a gate by naming the gate id in its
+`unblocked by` cell, its exit, located by the table header as rule 5 locates it. A gate named only in
+the item, why-deferred or status cell is a description or history, not scope. In a table without an
+`unblocked by` column the whole row is read.
 `implement-spec` Phase 0.3 reads it; closing any row
 this ticket or its landed prerequisites unblock is in scope; a live check that cannot run
 because a `Live stage` is operator-gated or infrastructure is absent records an OPEN row
@@ -773,8 +777,9 @@ added line takes the committer time of the commit in the range that added it.
 `scripts/check-build-memory.sh [repo] [--json PATH]` — bash 3.2, read-only. **Tree mode**
 (default) checks everything derived: layout, ticket grammar + unique ids, manifest ↔ files,
 backward `Depends on`, skeletons without run lines, markers referenced, DEFERRALS ids +
-statuses, no OPEN row past a PASSED gate, ADR ↔ index (BM-ADR-02), revisit triggers, ledger key
-order (optional `harness` in its slot), `nextTicket` validity, PHASE-LOG-done ↔ BUILD_INDEX +
+statuses, no OPEN row past a PASSED gate (the gate id as a whole token in the row's `unblocked
+by` cell, or anywhere in a row of a table without that column; GATE-ACCEPT exempt), ADR ↔ index
+(BM-ADR-02), revisit triggers, ledger key order (optional `harness` in its slot), `nextTicket` validity, PHASE-LOG-done ↔ BUILD_INDEX +
 runs (the parser strips markup and reports `candidates`/`evaluated`), REQ coverage when the spec
 and `req_id_pattern` resolve, size + secrets.
 

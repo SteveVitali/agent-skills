@@ -35,7 +35,8 @@
 #   - DEFERRALS.md: ids unique; a canonical status {OPEN,PARTIAL,DONE,WONTFIX,ACCEPTED-SKELETON}
 #     appears as a word in each row's last cell (markdown/prose around it tolerated);
 #     no OPEN row scoped to a gate whose readout says PASSED (a readout's `Status:` line,
-#     when present, decides); warn: an OPEN/PARTIAL kind-P row lacks owner:/trigger: (rule 5)
+#     when present, decides; the scope is the row's `unblocked by` cell, or the whole row in a
+#     table without that column); warn: an OPEN/PARTIAL kind-P row lacks owner:/trigger: (rule 5)
 #   - ADRs: files <-> generated index (regenerate + diff; an index the pre-0.5.0 parser produced
 #     only warns); every ADR has ## Revisit trigger; spec ADR appendix equals the file set when
 #     resolvable; an index cell that reads `—` warns (fails for an ADR added after the guards marker)
@@ -588,15 +589,17 @@ if [ -f "$DEF" ]; then
   # P (human-prerequisite) rows still owed must be scheduled: owner: + trigger: in
   # `unblocked by` (DEFERRALS rule 5). Warning in tree mode; history mode (check-history.sh) fails
   # such rows ADDED under the guards marker. Header-aware: each table's own `kind` /
-  # `unblocked by` columns are located from its `| id | … |` header row.
-  LC_ALL=C awk -F'|' -v rf="$DEF_ROWS" '
+  # `unblocked by` columns are located from its `| id | … |` header row (DEF_COLS_AWK, shared with
+  # the passed-gate check below: one header parser).
+  DEF_COLS_AWK='
     function trim(x) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", x); return x }
     BEGIN { while ((getline l < rf) > 0) { split(l, x, "\t"); DR[x[1]] = 1 } }
     /^\|[[:space:]]*id[[:space:]]*\|/ {
       kc = 0; uc = 0
       for (i = 1; i <= NF; i++) { c = tolower(trim($i)); if (c == "kind") kc = i; if (c == "unblocked by") uc = i }
       next
-    }
+    }'
+  LC_ALL=C awk -F'|' -v rf="$DEF_ROWS" "$DEF_COLS_AWK"'
     { gsub(/\\\|/, "") }
     (NR in DR) && kc {
       k = $kc; gsub(/[[:space:]*`_]/, "", k); if (k != "P") next
@@ -612,6 +615,15 @@ if [ -f "$DEF" ]; then
   # no OPEN row scoped to a gate whose readout says PASSED. A readout with a `Status:` line
   # (templates/READOUT.md) is judged by that line alone, comments stripped; older readouts
   # by the legacy whole-file match.
+  # A row's scope is its `unblocked by` cell (its exit), located by the table's header through
+  # DEF_COLS_AWK as in rule 5: a gate named only in the item, why-deferred or status cell (a
+  # description, a dated history note) does not scope the row. A table with no `unblocked by`
+  # column keeps the whole-row match. DEF_SCOPE lines: `<scope text>\037<row>`; \|-escaped
+  # pipes fold to \001 before the column split (BM-INDEX-01), and the row is passed on unchanged.
+  DEF_SCOPE="$(newtmp)"
+  LC_ALL=C awk -F'|' -v rf="$DEF_ROWS" "$DEF_COLS_AWK"'
+    (NR in DR) { raw = $0; if (!uc) { print raw "\037" raw; next }
+      gsub(/\\\|/, "\001"); print $uc "\037" raw }' "$DEF" > "$DEF_SCOPE" 2>/dev/null
   if [ -d "$BUILD/readouts" ]; then
     for ro in "$BUILD"/readouts/GATE-*.md; do
       [ -f "$ro" ] || continue
@@ -636,12 +648,13 @@ if [ -f "$DEF" ]; then
           # The gate id as a whole token: GATE-G4 is not named by GATE-G43 / GATE-G40, GATE-G28 not by
           # GATE-G28j, GATE-G1 not by GATE-G10 — no letter, digit, `_` or `-` either side; a trailing `.` is
           # sentence punctuation unless an id character follows it (GATE-ACCEPT.R7).
-          if cut -f2- "$DEF_ROWS" | LC_ALL=C awk -v g="$g" '{ s = $0; L = length(g); o = 0
+          # Matched in the row's scope (DEF_SCOPE above); the status is read from the whole row.
+          if LC_ALL=C awk -v g="$g" '{ k = index($0, "\037"); s = substr($0, 1, k - 1); row = substr($0, k + 1); L = length(g); o = 0
               while ((i = index(substr(s, o + 1), g)) > 0) { p = o + i; b = (p > 1) ? substr(s, p - 1, 1) : ""
                 a = substr(s, p + L, 1); a2 = substr(s, p + L + 1, 1)
-                if (b !~ /[A-Za-z0-9_-]/ && a !~ /[A-Za-z0-9_-]/ && !(a == "." && a2 ~ /[A-Za-z0-9]/)) { print; next }
+                if (b !~ /[A-Za-z0-9_-]/ && a !~ /[A-Za-z0-9_-]/ && !(a == "." && a2 ~ /[A-Za-z0-9]/)) { print row; next }
                 o = p }
-            }' | awk -F'|' '
+            }' "$DEF_SCOPE" | awk -F'|' '
             { gsub(/\\\|/, "\001") }   # \|-escaped pipes are cell content (BM-INDEX-01), as in §5 and rule 5
             { last = ""; for (i = NF; i >= 1; i--) { c = $i; gsub(/[[:space:]]/, "", c); if (c != "") { last = $i; break } }
               s = toupper(last); gsub(/[^A-Z-]+/, " ", s); n = split(s, T, " ")
