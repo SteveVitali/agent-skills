@@ -509,6 +509,11 @@ test_external_state() {
   grep -qF "pr view 7 --json state,mergedAt,mergeCommit,headRefName,headRefOid,baseRefName" "$STUB_GH_DIR/calls" || fail "external-state gh: PR state not read with the documented fields"
   printf 'OPEN\t\trelease\tdemo/T2\t%s\t\n' "$(git -C "$X" rev-parse demo/T2)" > "$STUB_GH_DIR/view-8"
   xs 3 gh-retarget-elsewhere "retargeted(#8: demo/T1 → release)" "blockedOn: external"
+  # a BUILD_INDEX base cell written as <branch>@<sha> names the same base: no retarget when the PR base is unchanged
+  mkchain
+  sed -i.b "s/| #8 | demo\/T1 |/| #8 | demo\/T1@$(git -C "$X" rev-parse --short demo/T1) |/" "$(dirname "$XL")/BUILD_INDEX.md"
+  printf 'OPEN\t\tdemo/T1\tdemo/T2\t%s\t\n' "$(git -C "$X" rev-parse demo/T2)" > "$STUB_GH_DIR/view-8"
+  xs 0 gh-base-cell-with-sha "external: clean"
   OUT="$(PATH="$STUBPATH" bash "$SCRIPTS/external-state.sh" --ledger "$XL" --worktree "$X" --no-gh 2>&1)"
   printf '%s' "$OUT" | grep -qF "gh disabled (--no-gh)" || fail "external-state --no-gh: not stated"
 

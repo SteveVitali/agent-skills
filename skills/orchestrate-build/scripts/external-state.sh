@@ -125,13 +125,14 @@ BI="$(dirname "$LEDGER")/BUILD_INDEX.md"; : > "$TMPD/rows"
 [ -f "$BI" ] && LC_ALL=C awk -F'|' '
   function t(x) { gsub(/[*`]/, "", x); gsub(/^[[:space:]]+|[[:space:]]+$/, "", x); return x }
   function w(x) { x = t(x); sub(/[[:space:]].*$/, "", x); return x }
+  function bw(x) { x = w(x); sub(/@[0-9a-fA-F]+$/, "", x); return x }   # base cell may carry branch@<sha>
   /^\|/ { if ($0 ~ /^\|[-|: ]+\|[[:space:]]*$/) next
           a = b = p = s = 0
           for (i = 1; i <= NF; i++) { c = tolower(t($i)); if (c == "ticket") a = i; if (c == "branch") b = i; if (c == "pr") p = i; if (c == "base") s = i }
           if (a && b) { tc = a; bc = b; pc = p; sc = s; next }
           if (tc && bc) { tk = w($tc); br = w($bc); pr = ""
             if (pc && match($pc, /#[0-9]+/)) pr = substr($pc, RSTART + 1, RLENGTH - 1)
-            if (tk != "" && br != "") print tk "\t" br "\t" pr "\t" (sc ? w($sc) : "") } }' "$BI" > "$TMPD/rows"
+            if (tk != "" && br != "") print tk "\t" br "\t" pr "\t" (sc ? bw($sc) : "") } }' "$BI" > "$TMPD/rows"
 TICKETS="$(cut -f1 "$TMPD/rows")"
 
 # ── Pre-authorizations (GATE DECISIONS) ──────────────────────────────────────
